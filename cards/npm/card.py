@@ -10,6 +10,7 @@ Config (services.yaml), as a card or as the widget of a service tile:
 
 Read-only: POST /api/tokens to log in, then GET /api/nginx/certificates, proxy-hosts, redirection-hosts, streams.
 """
+import time
 from datetime import datetime, timezone
 
 TYPE = "npm"
@@ -29,19 +30,24 @@ def check(options):
 
 def _login(ctx):
     resp = ctx.request("POST", ctx.url("/api/tokens"), json_body={"identity": ctx.options["username"], "secret": ctx.secret("password")})
-    token = resp.json().get("token") if resp.status == 200 else None
-    if not token:
+    if resp.status in (400, 401, 403):  # wrong user or password: do not retry every minute
         ctx.pause("login refused: check username and password_env")
         raise RuntimeError("login refused: check username and password_env")
-    ctx.memory["token"] = token
+    body = resp.json() if resp.status == 200 else {}
+    if not body.get("token"):  # NPM starting, a proxy error page ...: an ordinary error, tried again next poll
+        raise RuntimeError(f"login failed: HTTP {resp.status}")
+    ctx.memory["token"] = body["token"]
+    # NPM's tokens last 24 h; renew an hour before (an unknown expiry: after 23 h)
+    ctx.memory["renew_at"] = (_expiry(body.get("expires")) or time.time() + 86400) - 3600
 
 
 def _get(ctx, path):
-    if "token" not in ctx.memory:
+    if "token" not in ctx.memory or time.time() > ctx.memory.get("renew_at", 0):
         _login(ctx)
     for attempt in range(2):
         resp = ctx.request("GET", ctx.url(f"/api/{path}"), headers={"Authorization": f"Bearer {ctx.memory['token']}"})
-        if resp.status == 401 and attempt == 0:  # the token expired: log in again once
+        # An expired or revoked token: NPM answers 400 ("Token has expired"), 401 or 403. Log in again once.
+        if resp.status in (400, 401, 403) and attempt == 0:
             _login(ctx)
             continue
         if resp.status != 200:

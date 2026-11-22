@@ -40,7 +40,8 @@ history charts kept for 30 days. One small container, one port, configured with 
   - allowed/blocked per hour for the last 24 h;
   - top queried and top blocked domains;
   - a *Pause 30 min* button next to the protection status pauses AdGuard filtering like AdGuard's own menu (it resumes by itself; *Resume* turns it back on early).
-- **Alerts:** orange warnings and red critical alerts appear in the middle of the *Network* line: router CPU temperature, memory and load, a router restart, the dashboard losing the router, the WAN going down, a WAN reconnect or public IP change, a speed test below your plan, slow DNS or a slow DNS upstream. The most severe one is shown with a "+N" badge; hover it for the full list. Thresholds are set under `alerts:` in the config.
+- **Alerts:** orange warnings and red critical alerts appear in the middle of the *Network* line: router CPU temperature, memory and load, a router restart, the dashboard losing the router, the WAN going down, a WAN reconnect or public IP change, a speed test below your plan, slow DNS or a slow DNS upstream, plus whatever the card plugins report (a failed service, a container, a certificate about to expire ...). The most severe one is shown with a "+N" badge; hover it for the full list. Thresholds are set under `alerts:` in the config.
+- **Alerts window** (button next to *History*, with the number of active alerts): every active alert with *Acknowledge* (hidden until it clears), *Snooze 1 h* and *Until 08:00* (hidden until then, even if it clears and comes back), and *Show again*. A quiet alert leaves the strip and the button's colour, but shows again at once when it gets worse (warning → critical); service tiles keep their colour. Below: the history of the last 30 days (start, duration, level, whether it was acknowledged), with a filter by level and text. Kept in `/app/data/metrics.db`.
 - **Router at a glance:** hover *Live* for CPU temperature, load, memory, uptime and the last update; the *Devices* button shows the number of connected clients; hover the DNS card title for the upstream servers and their response times.
 - **Services:**
   - grouped tiles with icons that open in the same tab, like a browser start page;
@@ -356,6 +357,9 @@ Endpoints: `GET /api/status`, `GET /api/config`, `GET /api/quote`, `GET /assets/
 or for a collection `{"collection": "https://unsplash.com/collections/...", "order": "random"|"order", "minutes": 60}`, `{"rotate": "next"|"prev"|"hide"}`, `{"stop_rotation": true}`,
 `GET /api/bookmarks`, `POST /api/bookmarks` with `{"links": [{"id"?, "url", "name", "refresh"?}]}` (the whole list),
 `GET /media/…` (the wallpaper set from the page, `media/favicons/…` the quick link icons), `GET /api/history`,
+`GET /api/alerts` (active alerts and the history of 30 days), `POST /api/alerts` with
+`{"id": <alert id>, "action": "ack" | "snooze" | "clear", "until": <Unix time, for snooze>}`; alerts in
+`/api/status` carry `since`, `acked` and `quiet`,
 `GET /cards/<type>/card.js|card.css` (the page side of a card plugin; `card.py` is never served),
 `GET /api/card?id=<id>` (one plugin card's data plus its lists and logs, for the details window),
 `GET /api/metrics?series=a,b&range=30m|2h|10h|24h|7d|30d` (time series for the charts). Plugin card data is in `/api/status` as `card:<id>`.

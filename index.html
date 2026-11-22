@@ -207,8 +207,8 @@ footer .source[href]:hover { color: var(--accent); text-decoration: underline; }
 .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .btn:disabled { opacity: 0.55; cursor: default; }
 /* History window */
-#history, #devices, #vpn, #settings, #card-dialog { width: min(64rem, 94vw); max-height: 90vh; padding: 0; border: 1px solid var(--line); border-radius: 0.875rem; background: var(--surface); color: var(--fg); box-shadow: 0 1rem 3rem rgb(0 0 0 / 0.35); }
-#history::backdrop, #devices::backdrop, #vpn::backdrop, #settings::backdrop, #card-dialog::backdrop { background: rgb(0 0 0 / 0.5); }
+#history, #devices, #vpn, #settings, #card-dialog, #alerts { width: min(64rem, 94vw); max-height: 90vh; padding: 0; border: 1px solid var(--line); border-radius: 0.875rem; background: var(--surface); color: var(--fg); box-shadow: 0 1rem 3rem rgb(0 0 0 / 0.35); }
+#history::backdrop, #devices::backdrop, #vpn::backdrop, #settings::backdrop, #card-dialog::backdrop, #alerts::backdrop { background: rgb(0 0 0 / 0.5); }
 #vpn { width: min(30rem, 94vw); }
 /* Devices opens at the top: filtering shrinks the table downwards, the header with the filter stays put */
 #devices { margin-top: 5vh; }
@@ -308,8 +308,38 @@ footer .source[href]:hover { color: var(--accent); text-decoration: underline; }
 .alert.critical { background: var(--critical); color: #fff; }
 .alert.critical .more { background: #fff; color: var(--critical); }
 .alert:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.alert { cursor: pointer; }
 .live-state[data-hint], #dns-title[data-hint] { cursor: default; }
 #devices-open .n { color: var(--muted); font-variant-numeric: tabular-nums; }
+/* Alerts button: the number of active alerts; coloured while one of them is not acknowledged or snoozed */
+#alerts-open .n { min-width: 1rem; margin: -0.125rem -0.25rem -0.125rem 0; padding: 0.125rem 0.3125rem; border-radius: 0.25rem; color: var(--muted); font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+#alerts-open .n:empty { display: none; }
+#alerts-open .n.warning { background: var(--warning); color: #241a00; }
+#alerts-open .n.critical { background: var(--critical); color: #fff; }
+/* Alerts window: active alerts with their actions, then the history of the last 30 days */
+#alerts { margin-top: 5vh; }
+.al-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.375rem; }
+.al-item { display: grid; grid-template-columns: 0.25rem minmax(0, 1fr) auto; align-items: center; gap: 0.75rem; padding: 0.5rem 0.625rem 0.5rem 0.5rem; border: 1px solid var(--line); border-radius: 0.5rem; background: var(--chip); }
+.al-mark { align-self: stretch; border-radius: 0.125rem; background: var(--warning); }
+.al-item.critical .al-mark, .al-history li.critical .lvl { background: var(--critical); }
+.al-item.quiet .al-mark { background: var(--line); }
+.al-item.quiet .al-text { color: var(--muted); }
+.al-text { font: 500 0.8125rem/1.35 var(--body); overflow-wrap: anywhere; }
+.al-meta { display: block; margin-top: 0.125rem; color: var(--muted); font-size: 0.75rem; }
+.al-meta .err { color: var(--warning); }
+.al-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.375rem; }
+.al-history { max-height: 22rem; overflow: auto; gap: 0.3125rem; font-size: 0.8125rem; }
+.al-history li { display: grid; grid-template-columns: 8.5rem 4rem 0.5rem minmax(0, 1fr) auto; align-items: baseline; gap: 0.75rem; }
+.al-history li.hist-empty { display: block; }
+.al-history time, .al-history .dur, .al-history .ack { color: var(--muted); font-variant-numeric: tabular-nums; }
+.al-history .lvl { width: 0.5rem; height: 0.5rem; align-self: center; border-radius: 0.125rem; background: var(--warning); }
+.al-history .ack { font-size: 0.75rem; }
+@media (max-width: 40rem) {
+  .al-item { grid-template-columns: 0.25rem minmax(0, 1fr); }
+  .al-actions { grid-column: 2; justify-content: flex-start; }
+  .al-history li { grid-template-columns: 6.5rem 0.5rem minmax(0, 1fr); }
+  .al-history .dur, .al-history .ack { display: none; }
+}
 .facts { display: flex; flex-wrap: wrap; gap: 0.125rem 1rem; font-size: 0.75rem; }
 .facts strong { font-weight: 600; }
 
@@ -537,9 +567,10 @@ details th { color: var(--muted); font-weight: 500; }
   <section id="live" hidden aria-labelledby="live-title">
     <div class="section-head">
       <h2 id="live-title">Network <span class="live-state" id="live-state" tabindex="0"><i class="sdot" id="live-dot"></i><span id="live-text">Live</span></span></h2>
-      <div class="alerts" role="status" aria-live="polite"><div class="alert" id="alert" tabindex="0" hidden><span id="alert-text"></span><span class="more" id="alert-more"></span></div></div>
+      <div class="alerts" role="status" aria-live="polite"><div class="alert" id="alert" tabindex="0" role="button" aria-haspopup="dialog" hidden><span id="alert-text"></span><span class="more" id="alert-more"></span></div></div>
       <button type="button" class="btn" id="vpn-open" aria-haspopup="dialog" hidden><i class="sdot" id="vpn-dot"></i><span id="vpn-label">VPN</span></button>
       <button type="button" class="btn" id="devices-open" aria-haspopup="dialog">Devices <span class="n" id="devices-n"></span></button>
+      <button type="button" class="btn" id="alerts-open" aria-haspopup="dialog">Alerts <span class="n" id="alerts-n"></span></button>
       <button type="button" class="btn" id="history-open" aria-haspopup="dialog">History</button>
     </div>
     <div class="live-grid">
@@ -690,6 +721,32 @@ details th { color: var(--muted); font-weight: 500; }
       </details>
     </section>
     <p class="note">Kept by the collector from the moment it runs. Traffic comes from the router's WAN counters, so with hardware NAT it can be under-counted.</p>
+  </div>
+</dialog>
+<!-- Alerts window: active alerts (acknowledge / snooze) and the history of the last 30 days (/api/alerts) -->
+<dialog id="alerts" aria-labelledby="alerts-title">
+  <div class="hist-head">
+    <h2 id="alerts-title">Alerts <span class="muted" id="alerts-count"></span></h2>
+    <label class="filter dev-filter" for="alerts-filter">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="alerts-filter" type="search" placeholder="Filter alerts" aria-label="Filter alerts by text" autocomplete="off">
+    </label>
+    <button type="button" class="icon-btn" id="alerts-close" aria-label="Close">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
+  </div>
+  <div class="hist-body">
+    <section class="hist-block">
+      <div class="hist-title"><h3>Active</h3><span class="muted" id="al-active-sum"></span></div>
+      <ul class="al-list" id="al-active"></ul>
+    </section>
+    <section class="hist-block">
+      <div class="hist-title"><h3>History</h3>
+        <div class="hist-kinds" id="al-levels" role="group" aria-label="Alert level"></div>
+        <span class="muted" id="al-hist-sum"></span></div>
+      <ol class="al-list al-history" id="al-history"></ol>
+    </section>
+    <p class="note">Acknowledge hides an alert from the strip next to "Live" and from the status light until it clears; snooze hides it until the chosen time, even if it clears and comes back. Either way it shows again as soon as it gets worse (warning → critical). Alerts that ended are kept for 30 days.</p>
   </div>
 </dialog>
 <!-- VPN window: the router's VPN client tunnels with an on/off switch each (vpn-client.set_tunnel) -->
@@ -1626,14 +1683,20 @@ const ALERT_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
 $("alert").insertAdjacentHTML("afterbegin", ALERT_ICON);
 // One pill updated in place (not re-created), so an open hint stays attached to it
 function renderAlerts(snap) {
-  const alerts = ((snap.sources.alerts || {}).data) || [], pill = $("alert");
+  const all = ((snap.sources.alerts || {}).data) || [], alerts = all.filter(a => !a.acked), pill = $("alert");
+  const quiet = all.length - alerts.length, n = $("alerts-n");
+  n.textContent = all.length || "";
+  n.className = `n ${alerts.length ? alerts[0].level : ""}`;
+  $("alerts-open").setAttribute("aria-label", all.length ? `Alerts: ${all.length} active${quiet ? `, ${quiet} acknowledged or snoozed` : ""}` : "Alerts");
+  if ($("alerts").open) renderAlertsWindow(snap);
   pill.hidden = !alerts.length;
   if (!alerts.length) { if (tipOwner === pill) hideTip(); return; }
   pill.className = `alert ${alerts[0].level}`;
   $("alert-text").textContent = alerts[0].text;
   $("alert-more").textContent = alerts.length > 1 ? `+${alerts.length - 1}` : "";
   pill.dataset.hintTitle = alerts.length > 1 ? `${alerts.length} alerts` : "";
-  pill.dataset.hint = alerts.map(a => `${a.level === "critical" ? "Critical" : "Warning"}: ${a.text}`).join("\n");
+  pill.dataset.hint = alerts.map(a => `${a.level === "critical" ? "Critical" : "Warning"}: ${a.text}`).join("\n")
+    + (quiet ? `\n${quiet} more acknowledged or snoozed (Alerts)` : "");
   if (tipOwner === pill) hintTip(pill);
 }
 
@@ -2151,6 +2214,137 @@ $("history-open").addEventListener("click", openHistory);
 $("history-close").addEventListener("click", () => $("history").close());
 $("history").addEventListener("close", () => { hideTip(); document.body.append(tip); });
 $("history").addEventListener("click", e => { if (e.target === $("history")) $("history").close(); });  // click on the backdrop
+
+// ---------------------------------------------------------------------------
+// Alerts window: active alerts with acknowledge / snooze, history of the last 30 days
+// ---------------------------------------------------------------------------
+let alertHistory = null, alertLevelFilter = "all", alertIds = null, alertError = {}, alertDrawn = "";
+const ALERT_LEVELS = [{ key: "all", label: "All" }, { key: "critical", label: "Critical" }, { key: "warning", label: "Warning" }];
+const levelName = l => (l === "critical" ? "Critical" : "Warning");
+// Snooze "until tomorrow": the next 08:00 on this computer's clock
+function nextMorning() {
+  const d = new Date();
+  if (d.getHours() >= 8) d.setDate(d.getDate() + 1);
+  d.setHours(8, 0, 0, 0);
+  return Math.round(d.getTime() / 1000);
+}
+const span = s => (s < 60 ? "< 1m" : duration(s));
+
+async function alertAction(id, action, until) {
+  delete alertError[id];
+  try {
+    const resp = await fetch("api/alerts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, action, until }) });
+    const out = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(out.error || `HTTP ${resp.status}`);
+    if (lastSnap) { lastSnap.sources.alerts = { ...lastSnap.sources.alerts, data: out.active }; renderAlerts(lastSnap); }
+  } catch (e) {
+    alertError[id] = e.message;
+    if (lastSnap) renderAlertsWindow(lastSnap);
+  }
+}
+
+function alertButton(label, onClick) {
+  const b = el("button", "btn", label);
+  b.type = "button";
+  b.addEventListener("click", () => { b.disabled = true; onClick(); });
+  return b;
+}
+
+async function loadAlertHistory() {
+  try {
+    const resp = await fetch("api/alerts", { cache: "no-store" });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    alertHistory = (await resp.json()).history || [];
+  } catch (e) {
+    alertHistory = { error: e.message };
+  }
+  if (lastSnap) renderAlertsWindow(lastSnap);
+}
+
+function renderAlertsWindow(snap) {
+  const now = snap.now || Date.now() / 1000;
+  const all = ((snap.sources.alerts || {}).data) || [];
+  const q = $("alerts-filter").value.trim().toLowerCase();
+  const match = text => !q || text.toLowerCase().includes(q);
+  // An alert that cleared moves to the history: load it again when the set of active alerts changes
+  const ids = all.map(a => a.id).join("\n");
+  if (alertIds !== null && ids !== alertIds && Array.isArray(alertHistory)) loadAlertHistory();
+  alertIds = ids;
+  // Redraw only when something shown changed (at most once a minute for the durations), so a focused
+  // button keeps its focus between the 5-second refreshes
+  const drawn = JSON.stringify([all, q, alertLevelFilter, alertError, Array.isArray(alertHistory) ? alertHistory.length : alertHistory,
+                                Array.isArray(alertHistory) && alertHistory[0], Math.floor(now / 60)]);
+  if (drawn === alertDrawn) return;
+  alertDrawn = drawn;
+  const quiet = all.filter(a => a.acked).length;
+  $("alerts-count").textContent = all.length ? `· ${all.length} active` : "";
+  $("al-active-sum").textContent = quiet ? `${quiet} acknowledged or snoozed` : "";
+  const active = all.filter(a => match(a.text));
+  $("al-active").replaceChildren(...(active.length ? active.map(a => {
+    const li = el("li", `al-item ${a.level}${a.acked ? " quiet" : ""}`);
+    const mark = el("span", "al-mark"); mark.setAttribute("role", "img"); mark.setAttribute("aria-label", levelName(a.level));
+    const main = el("div");
+    const meta = el("span", "al-meta", `${levelName(a.level)} · since ${when(a.since)} (${span(now - a.since)})`);
+    if (a.quiet) meta.append(a.quiet.kind === "ack" ? ` · acknowledged ${when(a.quiet.at)}` : ` · snoozed until ${when(a.quiet.until)}`);
+    if (alertError[a.id]) meta.append(" · ", el("span", "err", alertError[a.id]));
+    main.append(el("span", "al-text", a.text), meta);
+    const actions = el("div", "al-actions");
+    if (a.acked) actions.append(alertButton("Show again", () => alertAction(a.id, "clear")));
+    else actions.append(
+      alertButton("Acknowledge", () => alertAction(a.id, "ack")),
+      alertButton("Snooze 1 h", () => alertAction(a.id, "snooze", Math.round(Date.now() / 1000) + 3600)),
+      alertButton("Until 08:00", () => alertAction(a.id, "snooze", nextMorning())));
+    li.append(mark, main, actions);
+    return li;
+  }) : [el("li", "hist-empty", all.length ? "No active alerts match the filter." : "No active alerts.")]));
+
+  // History
+  $("al-levels").replaceChildren(...ALERT_LEVELS.map(l => {
+    const b = el("button", null, l.label);
+    b.type = "button";
+    b.setAttribute("aria-pressed", String(l.key === alertLevelFilter));
+    const list = Array.isArray(alertHistory) ? alertHistory : [];
+    b.append(el("span", "n", String(l.key === "all" ? list.length : list.filter(h => h.level === l.key).length)));
+    b.addEventListener("click", () => { alertLevelFilter = l.key; renderAlertsWindow(lastSnap); });
+    return b;
+  }));
+  if (!Array.isArray(alertHistory)) {
+    $("al-hist-sum").textContent = "";
+    $("al-history").replaceChildren(el("li", "hist-empty", alertHistory ? `Could not load the history (${alertHistory.error}).` : "Loading…"));
+    return;
+  }
+  $("al-hist-sum").textContent = alertHistory.length ? `${alertHistory.length} in 30 days` : "";
+  const shown = alertHistory.filter(h => (alertLevelFilter === "all" || h.level === alertLevelFilter) && (match(h.text) || match(when(h.started))));
+  $("al-history").replaceChildren(...(shown.length ? shown.map(h => {
+    const li = el("li", h.level);
+    const t = el("time", null, when(h.started)); t.dateTime = new Date(h.started * 1000).toISOString();
+    const lvl = el("span", "lvl"); lvl.setAttribute("role", "img"); lvl.setAttribute("aria-label", levelName(h.level));
+    const dur = el("span", "dur", span(h.ended - h.started)); dur.title = `ended ${when(h.ended)}`;
+    li.append(t, dur, lvl, el("span", null, h.text), el("span", "ack", h.ack_kind === "ack" ? "acknowledged" : h.ack_kind === "snooze" ? "snoozed" : ""));
+    return li;
+  }) : [el("li", "hist-empty", alertHistory.length ? "No alerts match the filter." : "No alerts have ended in the last 30 days.")]));
+}
+
+function openAlerts() {
+  $("alerts-filter").value = "";
+  alertLevelFilter = "all";
+  alertHistory = null;
+  alertError = {};
+  alertIds = null;
+  alertDrawn = "";
+  $("alerts").showModal();
+  $("alerts").append(tip);
+  if (lastSnap) renderAlertsWindow(lastSnap);
+  loadAlertHistory();
+}
+$("alerts-open").addEventListener("click", openAlerts);
+// The strip next to "Live" opens the window too (click, Enter or Space)
+$("alert").addEventListener("click", openAlerts);
+$("alert").addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openAlerts(); } });
+$("alerts-close").addEventListener("click", () => $("alerts").close());
+$("alerts").addEventListener("close", () => { hideTip(); document.body.append(tip); });
+$("alerts").addEventListener("click", e => { if (e.target === $("alerts")) $("alerts").close(); });
+$("alerts-filter").addEventListener("input", () => { if (lastSnap) renderAlertsWindow(lastSnap); });
 
 // ---------------------------------------------------------------------------
 // Quick links under the search box, edited in the "Quick links" window and saved by the collector
@@ -2676,7 +2870,7 @@ function widgetData(snap, id) {
 // their colour from the same alerts as the strip next to "Live", so the thresholds live in one place
 function alertLevel(snap, id) {
   const alerts = ((snap.sources.alerts || {}).data) || [];
-  const mine = id.startsWith("svc:") ? a => (BUILTIN_ALERTS[id.slice(4)] || []).includes(a.id)
+  const mine = id.startsWith("svc:") ? a => (BUILTIN_ALERTS[id.slice(4)] || []).some(k => a.id === k || a.id.startsWith(`${k}:`))
     : a => a.id === `card:${id}` || a.id.startsWith(`card:${id}:`);
   const levels = alerts.filter(mine).map(a => a.level);
   return levels.includes("critical") ? "critical" : levels.includes("warning") ? "warning" : "";

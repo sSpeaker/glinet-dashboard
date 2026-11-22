@@ -38,10 +38,12 @@ def _login(ctx):
         raise RuntimeError("the WebUI asks for a login: add username and password_env to the card")
     resp = ctx.request("POST", ctx.url("/api/v2/auth/login"), headers={"Referer": ctx.url("/")},
                        data={"username": ctx.options["username"], "password": ctx.secret("password")})
-    if resp.status != 200 or resp.text().strip() != "Ok.":
-        # qBittorrent bans an address after a few failed logins: stop trying for a while
+    refused = resp.status in (401, 403) or (resp.status == 200 and resp.text().strip() != "Ok.")
+    if refused:  # wrong password ("Fails.") or banned: qBittorrent bans an address after a few failures, so wait
         ctx.pause("login refused: check username and password_env")
         raise RuntimeError("login refused: check username and password_env")
+    if resp.status != 200:  # starting, a proxy error page ...: an ordinary error, tried again next poll
+        raise RuntimeError(f"login failed: HTTP {resp.status}")
 
 
 def _sync(ctx):

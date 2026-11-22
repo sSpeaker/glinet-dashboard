@@ -9,3 +9,6 @@ __pycache__/
 *.pyc
 .DS_Store
 npm_password
+
+# Running collector.py outside Docker keeps its database here
+data/

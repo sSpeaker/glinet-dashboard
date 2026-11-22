@@ -31,7 +31,9 @@ def check(options):
 def _login(ctx):
     resp = ctx.request("POST", ctx.url("/api/v1/auth/login"),
                        json_body={"username": ctx.options["username"], "password": ctx.secret("password")})
-    body = resp.json() if resp.status < 500 else {}
+    if resp.status >= 500:  # AIOStreams starting or failing: an ordinary error, tried again next poll
+        raise RuntimeError(f"login failed: HTTP {resp.status}")
+    body = resp.json()
     if not (body or {}).get("success"):
         reason = f"login refused: {((body or {}).get('error') or {}).get('message') or resp.status}"
         ctx.pause(reason)  # every failed attempt lands in AIOStreams' own log: do not hammer it

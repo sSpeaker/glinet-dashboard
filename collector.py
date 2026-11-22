@@ -1005,11 +1005,11 @@ def compute_alerts(state):
     cfg = site.get("alerts") or normalize_alerts({})
     alerts = []
 
-    def check(key, value, text):
-        levels = cfg[key]
+    def check(setting, value, text, key=None):
+        levels = cfg[setting]
         for level in ("critical", "warning"):
             if value is not None and levels[level] is not None and value >= levels[level]:
-                alerts.append({"id": key, "level": level, "text": text})
+                alerts.append({"id": key or setting, "level": level, "text": text})
                 return
 
     router = state.source("router")
@@ -1053,7 +1053,8 @@ def compute_alerts(state):
         d = dns["data"]
         check("dns_avg_ms", d.get("avg_ms"), f"Slow DNS: {d.get('avg_ms')} ms average")
         for up in d.get("upstreams") or []:
-            check("dns_upstream_ms", up.get("avg_ms"), f"Slow DNS upstream {up['name'].removesuffix(':53')}: {up.get('avg_ms')} ms")
+            check("dns_upstream_ms", up.get("avg_ms"), f"Slow DNS upstream {up['name'].removesuffix(':53')}: {up.get('avg_ms')} ms",
+                  key=f"dns_upstream_ms:{up['name']}")
     alerts += card_alerts(state, (site.get("cards") or []) + (site.get("widgets") or []))
     alerts.sort(key=lambda a: a["level"] != "critical")
     return alerts
@@ -1071,7 +1072,7 @@ def poll_loop(gl, luci, state):
             except Exception as exc:  # keep polling whatever a single source does
                 state.fail(name, exc)
         try:
-            state.ok("alerts", compute_alerts(state))
+            state.ok("alerts", ALERT_LOG.update(compute_alerts(state)))
         except Exception as exc:
             state.fail("alerts", exc)
         time.sleep(max(1.0, POLL_SECONDS - (time.monotonic() - started)))
@@ -1356,6 +1357,9 @@ class Metrics:
         "CREATE TABLE IF NOT EXISTS speedtests (t INTEGER PRIMARY KEY, down REAL, up REAL, ping REAL, bufferbloat TEXT)",
         "CREATE TABLE IF NOT EXISTS traffic (day TEXT PRIMARY KEY, rx INTEGER NOT NULL, tx INTEGER NOT NULL)",
         "CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, t INTEGER NOT NULL, kind TEXT, text TEXT)",
+        # Alerts window (class AlertLog): one row per occurrence of an alert, open while ended is NULL
+        "CREATE TABLE IF NOT EXISTS alerts (id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, level TEXT NOT NULL, "
+        "text TEXT NOT NULL, started INTEGER NOT NULL, seen INTEGER NOT NULL, ended INTEGER, ack_at INTEGER, ack_level TEXT, ack_kind TEXT)",
         "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)",
     )
 
@@ -1721,6 +1725,156 @@ def card_alerts(state, cards):
             except Exception as exc:
                 LOG.warning("card %s alerts: %s", card["id"], exc)
     return alerts
+class AlertLog:
+    """History and acknowledgements of the alerts, for the Alerts window (table alerts in data/metrics.db).
+
+    Every alert id seen in compute_alerts() opens an occurrence; it ends when the alert has been gone for
+    GRACE seconds (a missed poll or a flapping value does not split it). Two ways to quiet an alert:
+    - acknowledge: until this occurrence ends, so it shows again if the problem comes back;
+    - snooze until a time (per alert id, also across occurrences).
+    Both lapse when the alert gets worse (warning -> critical). A quiet alert stays in /api/status with
+    "acked": true: the page leaves it out of the strip next to "Live", the status light ignores it.
+    Database errors never break the alerts themselves: the log then only lives in memory.
+    """
+
+    GRACE, KEEP_DAYS, SNOOZE_MAX = 60, 30, 7 * 86400
+    RANK = {"warning": 1, "critical": 2}
+    # "... 14 min 57 s ago", "... · just now", "(3 h ago)": true on the page, wrong a week later in the history
+    AGO = re.compile(r"\s*(?:·\s*|\()?(?:just now|(?:\d+\s*(?:d|h|min|m|s)\s*)+ago)\)?\s*$")
+
+    @classmethod
+    def _plain(cls, text):
+        return cls.AGO.sub("", text) or text
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._open = None     # key -> occurrence dict, loaded from the database on first use
+        self._snooze = {}     # key -> {"until", "level"}
+        self._last = []       # the alerts of the last update, as compute_alerts() returned them
+        self._purged = 0.0
+
+    def _load(self):
+        self._open = {}
+        try:
+            with METRICS.tx() as db:
+                for row in db.execute("SELECT id, key, level, text, started, seen, ack_at, ack_level, ack_kind FROM alerts WHERE ended IS NULL"):
+                    rid, key, level, text, started, seen, ack_at, ack_level, ack_kind = row
+                    self._open[key] = {"row": rid, "level": level, "text": text, "started": started, "seen": seen, "written": seen,
+                                       "ack_at": ack_at if ack_kind == "ack" else None, "ack_level": ack_level}
+                found = db.execute("SELECT value FROM meta WHERE key = 'alert_snooze'").fetchone()
+            self._snooze = json.loads(found[0]) if found else {}
+        except (sqlite3.Error, ValueError):
+            pass
+
+    def _db(self, sql, args=()):
+        try:
+            with METRICS.tx() as db:
+                return db.execute(sql, args).lastrowid
+        except sqlite3.Error:
+            return None
+
+    def _save_snooze(self):
+        self._db("INSERT OR REPLACE INTO meta (key, value) VALUES ('alert_snooze', ?)", (json.dumps(self._snooze),))
+
+    def update(self, alerts):
+        """Record the current alerts; returns them with "since", "acked" and "quiet" (how it was quieted)."""
+        now = round(time.time())
+        with self._lock:
+            if self._open is None:
+                self._load()
+            seen = set()
+            for a in alerts:
+                key, level = a["id"], a["level"]
+                if key in seen:
+                    continue
+                seen.add(key)
+                o = self._open.get(key)
+                if o is None:
+                    o = {"level": level, "text": a["text"], "started": now, "seen": now, "written": now, "ack_at": None, "ack_level": None}
+                    o["row"] = self._db("INSERT INTO alerts (key, level, text, started, seen) VALUES (?, ?, ?, ?, ?)",
+                                        (key, level, self._plain(a["text"]), now, now))
+                    self._open[key] = o
+                elif self.RANK[level] > self.RANK[o["level"]]:  # worse than ever in this occurrence
+                    o["level"] = level
+                    self._db("UPDATE alerts SET level = ?, text = ? WHERE id = ?", (level, self._plain(a["text"]), o["row"]))
+                o["text"], o["seen"] = a["text"], now
+                if o["ack_at"] and self.RANK[level] > self.RANK[o["ack_level"]]:  # worse than when acknowledged
+                    o["ack_at"] = o["ack_level"] = None
+                if now - o["written"] >= 60:  # how long it lasted survives a restart
+                    o["written"] = now
+                    self._db("UPDATE alerts SET seen = ?, text = ? WHERE id = ?", (now, self._plain(a["text"]), o["row"]))
+            for key, o in list(self._open.items()):
+                if key not in seen and now - o["seen"] > self.GRACE:
+                    self._db("UPDATE alerts SET ended = ?, seen = ?, text = ? WHERE id = ?",
+                             (o["seen"], o["seen"], self._plain(o["text"]), o["row"]))
+                    del self._open[key]
+            expired = [k for k, z in self._snooze.items() if z["until"] <= now]
+            for k in expired:
+                del self._snooze[k]
+            if expired:
+                self._save_snooze()
+            if now - self._purged > 3600:
+                self._purged = now
+                self._db("DELETE FROM alerts WHERE ended IS NOT NULL AND ended < ?", (now - self.KEEP_DAYS * 86400,))
+            self._last = alerts
+            return self._annotate(alerts, now)
+
+    def _annotate(self, alerts, now):
+        out = []
+        for a in alerts:
+            o = self._open.get(a["id"]) or {}
+            z = self._snooze.get(a["id"])
+            quiet = None
+            if o.get("ack_at"):
+                quiet = {"kind": "ack", "at": o["ack_at"]}
+            elif z and z["until"] > now and self.RANK[a["level"]] <= self.RANK[z["level"]]:
+                quiet = {"kind": "snooze", "until": z["until"]}
+            out.append({**a, "since": o.get("started", now), "acked": quiet is not None, "quiet": quiet})
+        return out
+
+    def act(self, key, action, until=None):
+        """acknowledge / snooze (until a Unix time) / clear one alert; returns the alerts as update() does."""
+        now = round(time.time())
+        with self._lock:
+            if self._open is None:
+                self._load()
+            current = next((a for a in self._last if a["id"] == key), None)
+            if current is None:
+                raise ValueError("no such active alert (it may have just cleared)")
+            o = self._open[key]
+            if action == "ack":
+                o["ack_at"], o["ack_level"] = now, current["level"]
+                self._db("UPDATE alerts SET ack_at = ?, ack_level = ?, ack_kind = 'ack' WHERE id = ?", (now, current["level"], o["row"]))
+            elif action == "snooze":
+                if not isinstance(until, (int, float)) or isinstance(until, bool) or not now < until <= now + self.SNOOZE_MAX:
+                    raise ValueError("until must be a Unix time within the next 7 days")
+                self._snooze[key] = {"until": round(until), "level": current["level"]}
+                self._save_snooze()
+                self._db("UPDATE alerts SET ack_at = ?, ack_level = ?, ack_kind = 'snooze' WHERE id = ?", (now, current["level"], o["row"]))
+            elif action == "clear":
+                o["ack_at"] = o["ack_level"] = None
+                if self._snooze.pop(key, None):
+                    self._save_snooze()
+                self._db("UPDATE alerts SET ack_at = NULL, ack_level = NULL, ack_kind = NULL WHERE id = ?", (o["row"],))
+            else:
+                raise ValueError("action must be ack, snooze or clear")
+            return self._annotate(self._last, now)
+
+    def history(self):
+        """The Alerts window: ended occurrences of the last KEEP_DAYS days, newest first."""
+        rows = []
+        try:
+            with METRICS.tx() as db:
+                rows = db.execute("SELECT key, level, text, started, ended, ack_at, ack_kind FROM alerts WHERE ended IS NOT NULL "
+                                  "AND ended >= ? ORDER BY started DESC, id DESC LIMIT 500",
+                                  (time.time() - self.KEEP_DAYS * 86400,)).fetchall()
+        except sqlite3.Error:
+            pass
+        return [{"id": k, "level": lv, "text": tx, "started": st, "ended": en, "ack_at": aa, "ack_kind": ak}
+                for k, lv, tx, st, en, aa, ak in rows]
+
+
+ALERT_LOG = AlertLog()
 GL = GLSession()
 LUCI = LuciSession()
 SPEEDTEST = Speedtest(GL, STATE)
@@ -2895,6 +3049,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, result)
         elif path == "/api/bookmarks":
             self._json(200, BOOKMARKS.get())
+        elif path == "/api/alerts":
+            self._json(200, {"now": time.time(), "active": STATE.source("alerts").get("data") or [], "history": ALERT_LOG.history()})
         elif path.startswith("/media/favicons/"):
             name = path[len("/media/favicons/"):]
             ext = name.rsplit(".", 1)[-1]
@@ -2960,7 +3116,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
-        if path not in ("/api/speedtest", "/api/background", "/api/wan/reconnect", "/api/dns/protection", "/api/vpn", "/api/bookmarks"):
+        if path not in ("/api/speedtest", "/api/background", "/api/wan/reconnect", "/api/dns/protection", "/api/vpn", "/api/bookmarks", "/api/alerts"):
             self.send_error(404)
             return
         body = self._read_json(limit=192 * 1024 if path == "/api/bookmarks" else 4096)
@@ -2971,6 +3127,15 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"ok": True, **BOOKMARKS.replace(body.get("links"))})
             except ValueError as exc:
                 self._json(400, {"error": str(exc)})
+            return
+        if path == "/api/alerts":  # {"id": <alert id>, "action": "ack" | "snooze" | "clear", "until": <unix time>}
+            try:
+                active = ALERT_LOG.act(str(body.get("id") or ""), body.get("action"), body.get("until"))
+            except ValueError as exc:
+                self._json(400, {"error": str(exc)})
+                return
+            STATE.ok("alerts", active)  # the page and the status light see it at once
+            self._json(200, {"ok": True, "active": active})
             return
         if path == "/api/background":
             self._background(body)
