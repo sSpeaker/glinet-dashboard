@@ -1386,6 +1386,9 @@ class Metrics:
                     conn = sqlite3.connect(self.path, timeout=10, check_same_thread=False)
                     conn.execute("PRAGMA journal_mode=WAL")
                     conn.execute("PRAGMA synchronous=NORMAL")
+                    # Sorts and GROUP BY (compact) need temp space; the container's root file system is read-only,
+                    # so a temp file in /tmp fails with "disk I/O error" (SQLITE_IOERR_GETTEMPPATH)
+                    conn.execute("PRAGMA temp_store=MEMORY")
                     for statement in self.SCHEMA:
                         conn.execute(statement)
                     conn.commit()
@@ -1460,8 +1463,8 @@ class Metrics:
                 self.flush()
                 HISTORY.flush()
                 if time.time() - last_compact > 3600:
+                    last_compact = time.time()  # a failed compaction is retried in an hour, not every minute
                     self.compact()
-                    last_compact = time.time()
             except Exception as exc:  # a full disk must not stop the dashboard
                 LOG.warning("metrics not saved: %s", exc)
 
