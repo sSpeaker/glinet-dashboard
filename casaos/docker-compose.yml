@@ -25,6 +25,8 @@ services:
       AIO_PASS: ""                # optional: AIOStreams dashboard password for the aiostreams widget
       LUCI_PORT: "8080"
       ADGUARD_PORT: "3000"
+      ADGUARD_USER: ""
+      ADGUARD_PASS: ""
       WAN_INTERFACE: wan
       POLL_SECONDS: "5"
       HEALTH_SECONDS: "60"
@@ -69,6 +71,12 @@ services:
         - container: AIO_PASS
           description:
             en_US: Optional AIOStreams dashboard password, for the aiostreams widget (password_env AIO_PASS)
+        - container: ADGUARD_USER
+          description:
+            en_US: Optional AdGuard Home user, only when AdGuard runs without --glinet and has its own login
+        - container: ADGUARD_PASS
+          description:
+            en_US: Password of ADGUARD_USER
         - container: POLL_SECONDS
           description:
             en_US: Poll interval in seconds (5-60)

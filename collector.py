@@ -32,7 +32,8 @@ Sources (all read-only):
   clients  GL RPC   /rpc  clients.get_list              speed and traffic per device, new devices
   wan      LuCI     :8080/ubus  network.interface dump  WAN uptime and L3 device
                                luci-rpc getNetworkDevices  WAN byte counters
-  dns      AdGuard  :3000/control/stats, /control/status  (GL sid sent as the Admin-Token cookie)
+  dns      AdGuard  :3000/control/stats, /control/status  (GL sid as the Admin-Token cookie, or Basic auth
+                                                           with ADGUARD_USER / ADGUARD_PASS)
 """
 import base64
 import contextlib
@@ -528,6 +529,15 @@ def router_password():
     return value
 
 
+def adguard_basic_auth():
+    """Authorization header for AdGuard's own login, or None to use the GL session (--glinet mode)."""
+    user = os.environ.get("ADGUARD_USER", "").strip()
+    if not user:
+        return None
+    secret = os.environ.get("ADGUARD_PASS", "").rstrip("\r\n")
+    return "Basic " + base64.b64encode(f"{user}:{secret}".encode()).decode()
+
+
 def unix_crypt(secret, alg, salt):
     """crypt(3) hash as `openssl passwd -<alg>` computes it; the secret is passed on stdin, never in argv."""
     if alg not in ("1", "5", "6"):
@@ -616,10 +626,14 @@ class GLSession(Session):
         return self.run(lambda sid: self._rpc("call", [sid, module, method, params or {}], timeout))
 
     def adguard(self, path, body=None):
-        """AdGuard Home runs with --glinet: it accepts the GL session as the Admin-Token cookie.
+        """AdGuard Home in GL.iNet's default --glinet mode accepts the GL session as the Admin-Token cookie.
+        With ADGUARD_USER / ADGUARD_PASS set (AdGuard runs without --glinet and has its own users), the
+        request uses HTTP Basic auth instead and needs no GL session.
         With a body the request is a JSON POST (AdGuard answers those with an empty body)."""
+        basic = adguard_basic_auth()
+
         def fetch(sid):
-            headers = {"Cookie": "Admin-Token=" + sid}
+            headers = {"Authorization": basic} if basic else {"Cookie": "Admin-Token=" + sid}
             data = None
             if body is not None:
                 data = json.dumps(body).encode()
@@ -631,9 +645,11 @@ class GLSession(Session):
                     return json.loads(raw) if raw.strip().startswith((b"{", b"[")) else None
             except HTTPError as exc:
                 if exc.code in (401, 403):
+                    if basic:  # wrong ADGUARD_USER / ADGUARD_PASS: a new GL login would not help
+                        raise RuntimeError(f"AdGuard {path}: HTTP {exc.code}, check ADGUARD_USER / ADGUARD_PASS") from None
                     raise AuthError(f"AdGuard {path}: HTTP {exc.code}") from None
                 raise
-        return self.run(fetch)
+        return fetch(None) if basic else self.run(fetch)
 
 
 class LuciSession(Session):

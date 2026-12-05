@@ -40,6 +40,7 @@ history charts kept for 30 days. One small container, one port, configured with 
   - allowed/blocked per hour for the last 24 h;
   - top queried and top blocked domains;
   - a *Pause 30 min* button next to the protection status pauses AdGuard filtering like AdGuard's own menu (it resumes by itself; *Resume* turns it back on early).
+  - the AdGuard Home tile's info window (a tile with `widget: adguard`) has *15 min*, *30 min* and *1 h* pause buttons right under the address, with *Resume* while paused, so pausing works without the DNS card too.
 - **Alerts:** orange warnings and red critical alerts appear in the middle of the *Network* line: router CPU temperature, memory and load, a router restart, the dashboard losing the router, the WAN going down, a WAN reconnect or public IP change, a speed test below your plan, slow DNS or a slow DNS upstream, plus whatever the card plugins report (a failed service, a container, a certificate about to expire ...). The most severe one is shown with a "+N" badge; hover it for the full list. Thresholds are set under `alerts:` in the config.
 - **Alerts window** (button next to *History*, with the number of active alerts): every active alert with *Acknowledge* (hidden until it clears), *Snooze 1 h* and *Until 08:00* (hidden until then, even if it clears and comes back), and *Show again*. A quiet alert leaves the strip and the button's colour, but shows again at once when it gets worse (warning → critical); service tiles keep their colour. Below: the history of the last 30 days (start, duration, level, whether it was acknowledged), with a filter by level and text. Kept in `/app/data/metrics.db`.
 - **Router at a glance:** hover *Live* for CPU temperature, load, memory, uptime and the last update; the *Devices* button shows the number of connected clients; hover the DNS card title for the upstream servers and their response times.
@@ -49,6 +50,7 @@ history charts kept for 30 days. One small container, one port, configured with 
   - a status dot on every tile with a `host:port` address (TCP check every minute), the tooltip says since when a service is down, and the heading counts services that are down;
   - the tile's second line is a live value: the response time, or with a `widget:` something from the service itself (router temperature and load, AdGuard's blocked share, qBittorrent speeds, certificate expiry in Nginx Proxy Manager, Home Assistant sensors, AIOStreams requests);
   - click that value for the service's info window: address, LAN address, status, availability over 24 hours / 7 days / 30 days, history charts (response time, CPU and memory of its container or VM) and the widget's details.
+  - every window (info windows, Devices, History, Alerts, Settings) fits a phone screen: the content follows the window's width, name/value lists wrap and tables with many columns scroll sideways inside the window.
 - **Quick links:** the grid button next to the search box opens a panel of bookmark tiles (icon, name, address).
   - The page title and favicon of each link are fetched by the collector and cached; type a name to override the title.
   - Keys **1-9** open the first nine links, with no field focused; any letter starts a Google search, `/` jumps to the service filter.
@@ -317,6 +319,7 @@ To get a key:
 | `GL_HOST` | `network.router` from the config, else `192.168.8.1` | Router address override |
 | `LUCI_PORT` | `8080` | LuCI port (WAN counters) |
 | `ADGUARD_PORT` | `3000` | AdGuard Home port on the router |
+| `ADGUARD_USER`, `ADGUARD_PASS` | *(empty)* | AdGuard Home's own login, when AdGuard runs without GL.iNet's `--glinet` mode (its own `users` in `config.yaml`); empty = the GL session is used |
 | `WAN_INTERFACE` | `wan` | OpenWrt interface name of the WAN |
 | `POLL_SECONDS` | `5` | Poll interval, 5-60 |
 | `HEALTH_SECONDS` | `60` | Service status check interval, 15-600 |
@@ -338,7 +341,7 @@ The page is a single static HTML file served by the same process.
 | Router CPU, memory, clients | GL JSON-RPC `system.get_status` |
 | Devices, "Now:" | GL JSON-RPC `clients.get_list` (the GL UI's Clients page); known MACs in `/app/data/devices.json` |
 | WAN byte counters, uptime | LuCI ubus: `network.interface dump`, `luci-rpc getNetworkDevices` |
-| DNS | AdGuard Home `:3000/control/stats` (AdGuard runs with `--glinet` and accepts the GL session cookie) |
+| DNS | AdGuard Home `:3000/control/stats` (by default AdGuard runs with `--glinet` and accepts the GL session cookie; with `ADGUARD_USER`/`ADGUARD_PASS` it uses AdGuard's own login) |
 | Service status dots | TCP connect to each tile's `addr` (or `check`) from the container, retried once |
 | Quote of the day | [ZenQuotes](https://zenquotes.io/), [FavQs](https://favqs.com/) as backup; cached in `/app/data` |
 | WAN reconnect (↻) | LuCI ubus `file.exec` of `/sbin/ifup <wan>`, the same as the *Restart* button of an interface in LuCI |
