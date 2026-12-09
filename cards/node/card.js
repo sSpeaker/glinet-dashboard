@@ -50,9 +50,14 @@
       const fsList = h.el("div", "node-disks");
       for (const f of d.fs) {
         const row = h.el("div", "node-disk"), used = pct(f.used, f.size);
-        row.append(h.el("i", `sdot ${f.level}`), h.el("span", "node-name", f.mount),  // level: the thresholds of the config
-                   h.el("span", "node-sub", `${h.bytes(f.size - f.used).join(" ")} free · ${used} %`));
-        row.dataset.hint = `${h.bytes(f.used).join(" ")} used of ${h.bytes(f.size).join(" ")}`;
+        row.append(h.el("i", `sdot ${f.level}`), h.el("span", "node-name", f.mount));  // level: the thresholds of the config
+        if (f.missing || f.readonly) {  // a disk that dropped off stays on the card, in red
+          row.append(h.el("span", "node-sub node-gone", f.missing ? `gone · ${f.missing}` : "read-only"));
+          row.dataset.hint = f.missing ? "node_exporter no longer reports this filesystem" : "mounted read-only since it was first seen";
+        } else {
+          row.append(h.el("span", "node-sub", `${h.bytes(f.size - f.used).join(" ")} free · ${used} %`));
+          row.dataset.hint = `${h.bytes(f.used).join(" ")} used of ${h.bytes(f.size).join(" ")}`;
+        }
         fsList.append(row);
       }
       if (d.fs.length) body.append(fsList);
@@ -101,8 +106,10 @@
         if (d.smart_age != null) body.append(h.note(`SMART data from ${h.duration(d.smart_age)} ago.`));
       }
       if (d.fs.length) {
-        section("Filesystems", h.table(["Mount", "Used", "Free", "Size"], d.fs.map(f => [
-          f.mount, h.meter(f.size ? f.used / f.size : 0, `${pct(f.used, f.size)} % · ${h.bytes(f.used).join(" ")}`),
+        section("Filesystems", h.table(["Mount", "Used", "Free", "Size"], d.fs.map(f => f.missing ? [
+          f.mount, h.warn(`gone · ${f.missing}`), "–", f.size ? h.bytes(f.size).join(" ") : "–",
+        ] : [
+          f.mount, f.readonly ? h.warn("read-only") : h.meter(f.size ? f.used / f.size : 0, `${pct(f.used, f.size)} % · ${h.bytes(f.used).join(" ")}`),
           h.bytes(f.size - f.used).join(" "), h.bytes(f.size).join(" "),
         ])));
       }

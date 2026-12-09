@@ -5,3 +5,4 @@
 .node-disk .node-sub { flex: none; margin-left: auto; color: var(--muted); font-size: 0.75rem; white-space: nowrap; }
 .node-net { font-size: 0.8125rem; }
 .node-net strong { color: var(--fg); font-weight: 600; font-variant-numeric: tabular-nums; }
+.node-disk .node-gone { color: var(--critical); font-weight: 600; }

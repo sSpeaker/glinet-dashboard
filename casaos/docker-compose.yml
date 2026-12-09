@@ -27,6 +27,8 @@ services:
       ADGUARD_PORT: "3000"
       ADGUARD_USER: ""
       ADGUARD_PASS: ""
+      TELEGRAM_BOT_TOKEN: ""      # optional: send the alerts to Telegram (with TELEGRAM_CHAT_ID)
+      TELEGRAM_CHAT_ID: ""
       WAN_INTERFACE: wan
       POLL_SECONDS: "5"
       HEALTH_SECONDS: "60"
@@ -77,6 +79,12 @@ services:
         - container: ADGUARD_PASS
           description:
             en_US: Password of ADGUARD_USER
+        - container: TELEGRAM_BOT_TOKEN
+          description:
+            en_US: Optional Telegram bot token; with TELEGRAM_CHAT_ID the alerts are sent to that chat
+        - container: TELEGRAM_CHAT_ID
+          description:
+            en_US: Telegram chat id for the alerts (a user, group or channel the bot can write to)
         - container: POLL_SECONDS
           description:
             en_US: Poll interval in seconds (5-60)

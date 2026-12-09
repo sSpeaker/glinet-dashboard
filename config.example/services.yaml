@@ -87,6 +87,10 @@ alerts:
     upload: off
     warning: 50                                # % of the plan
     critical: 25
+  telegram:                                    # alerts to Telegram; needs TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID
+    level: warning                             # lowest level sent: warning, critical or off
+    after_seconds: 60                          # an alert must last this long before it is sent
+    resolved: true                             # a message when a sent alert clears
 
 # Each service:
 #   name  (required)  tile title

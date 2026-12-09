@@ -45,6 +45,7 @@ import json
 import logging
 import math
 import os
+import queue
 import re
 import secrets
 import signal
@@ -222,6 +223,25 @@ ALERT_FLAGS = {"router_unreachable": True, "wan_down": True}
 ALERT_MINUTES = {"router_restart_minutes": 15, "wan_event_minutes": 15}
 # Last speed test against the internet plan: Mbps of the plan, alert below these % of it
 SPEEDTEST_ALERT = {"download": None, "upload": None, "warning": 50, "critical": 25}
+# Alerts to Telegram (needs TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID): the lowest level sent (off = none), how long an
+# alert must last before it is sent, and whether a sent alert that clears gets a "resolved" message
+TELEGRAM_ALERT = {"level": "warning", "after_seconds": 60, "resolved": True}
+
+
+def normalize_telegram(raw):
+    raw = {} if raw is None else raw
+    if not isinstance(raw, dict) or set(raw) - set(TELEGRAM_ALERT):
+        raise ValueError("alerts.telegram must be a mapping with level, after_seconds, resolved")
+    level = raw.get("level", TELEGRAM_ALERT["level"])
+    if level in (False, None, "off"):
+        level = None
+    elif level not in ("warning", "critical"):
+        raise ValueError("alerts.telegram.level must be warning, critical or off")
+    resolved = raw.get("resolved", TELEGRAM_ALERT["resolved"])
+    if not isinstance(resolved, bool):
+        raise ValueError("alerts.telegram.resolved must be true or false")
+    return {"level": level, "resolved": resolved,
+            "after_seconds": int(number(raw.get("after_seconds", TELEGRAM_ALERT["after_seconds"]), "alerts.telegram.after_seconds", 0, 86400))}
 
 
 def normalize_alerts(raw):
@@ -229,7 +249,7 @@ def normalize_alerts(raw):
         raw = {}
     if not isinstance(raw, dict):
         raise ValueError("alerts must be a mapping")
-    unknown = set(raw) - set(ALERT_DEFAULTS) - set(ALERT_FLAGS) - set(ALERT_MINUTES) - {"speedtest"}
+    unknown = set(raw) - set(ALERT_DEFAULTS) - set(ALERT_FLAGS) - set(ALERT_MINUTES) - {"speedtest", "telegram"}
     if unknown:
         raise ValueError(f"alerts: unknown key {sorted(unknown)[0]!r}")
     result = {}
@@ -260,6 +280,7 @@ def normalize_alerts(raw):
         value = speed.get(key, default)
         high = 100000 if key in ("download", "upload") else 100
         result["speedtest"][key] = None if value in (False, None) else number(value, f"alerts.speedtest.{key}", 1, high)
+    result["telegram"] = normalize_telegram(raw.get("telegram"))
     return result
 
 
@@ -1836,7 +1857,12 @@ class AlertLog:
                 self._purged = now
                 self._db("DELETE FROM alerts WHERE ended IS NOT NULL AND ended < ?", (now - self.KEEP_DAYS * 86400,))
             self._last = alerts
-            return self._annotate(alerts, now)
+            out = self._annotate(alerts, now)
+            try:
+                TELEGRAM.review(out, self._open, now)
+            except Exception as exc:  # a message that cannot be built never breaks the alerts
+                LOG.warning("telegram: %s", exc)
+            return out
 
     def _annotate(self, alerts, now):
         out = []
@@ -1893,6 +1919,128 @@ class AlertLog:
                 for k, lv, tx, st, en, aa, ak in rows]
 
 
+class TelegramAlerts:
+    """Alerts to a Telegram chat: TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID from the environment, alerts.telegram in the config.
+
+    An alert is sent once it has lasted after_seconds (a blip sends nothing) and is not acknowledged or snoozed,
+    again when it gets worse (warning -> critical), and a sent alert that clears gets a "resolved" message (an alert
+    clears after AlertLog.GRACE without it). Alerts of one poll go out as one message, from a thread of their own, so
+    a slow or unreachable Telegram never holds up the polls. What was sent is kept in the meta table: a restart sends
+    nothing twice, and for WARMUP seconds after a start a sent alert that has not come back yet (the cards are still
+    loading) is not reported as resolved.
+    """
+
+    API = "https://api.telegram.org"
+    WARMUP = 180
+    ICON = {"warning": "🟠", "critical": "🔴"}
+
+    def __init__(self):
+        self.token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+        self.chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+        self._sent = None          # alert id -> {"level", "text", "started"} of what the chat was told
+        self._born = time.time()
+        self._seen = {}            # alert id -> when it was last active (for "resolved after ...")
+        self._outbox = queue.Queue()
+        self._worker = None
+
+    @property
+    def enabled(self):
+        return bool(self.token and self.chat)
+
+    def _load(self):
+        self._sent = {}
+        try:
+            with METRICS.tx() as db:
+                found = db.execute("SELECT value FROM meta WHERE key = 'telegram_sent'").fetchone()
+            self._sent = json.loads(found[0]) if found else {}
+        except (sqlite3.Error, ValueError):
+            pass
+
+    def _save(self):
+        try:
+            with METRICS.tx() as db:
+                db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('telegram_sent', ?)", (json.dumps(self._sent),))
+        except sqlite3.Error:
+            pass
+
+    def review(self, alerts, opened, now):
+        """Called by AlertLog.update (under its lock) with the annotated alerts and its open occurrences."""
+        if not self.enabled:
+            return
+        site = SITE.get()["config"] or {}
+        cfg = (site.get("alerts") or {}).get("telegram") or normalize_telegram({})
+        if cfg["level"] is None:
+            return
+        if self._sent is None:
+            self._load()
+        floor, rank = AlertLog.RANK[cfg["level"]], AlertLog.RANK
+        lines, changed = [], False
+        for a in alerts:
+            o = opened.get(a["id"]) or {}
+            started = o.get("started", now)
+            self._seen[a["id"]] = now
+            if rank[a["level"]] < floor or a.get("acked") or now - started < cfg["after_seconds"]:
+                continue
+            sent, text = self._sent.get(a["id"]), AlertLog._plain(a["text"])
+            if sent is None:
+                lines.append(f"{self.ICON[a['level']]} {text}")
+            elif rank[a["level"]] > rank.get(sent["level"], 0):
+                lines.append(f"{self.ICON[a['level']]} {text} (now {a['level']})")
+            else:
+                continue
+            self._sent[a["id"]] = {"level": a["level"], "text": text, "started": started}
+            changed = True
+        if time.time() - self._born >= self.WARMUP:
+            for key in [k for k in self._sent if k not in opened]:
+                gone, last = self._sent.pop(key), self._seen.pop(key, now)
+                changed = True
+                if cfg["resolved"]:
+                    lasted = f" after {_duration(last - gone['started'])}" if gone.get("started") else ""
+                    lines.append(f"✅ Resolved{lasted}: {gone['text']}")
+        if changed:
+            self._save()
+        if lines:
+            self.send("\n".join(lines))
+
+    def send(self, text):
+        """Queue a message; the worker thread delivers it (retrying for a while when Telegram cannot be reached)."""
+        if not self.enabled:
+            return
+        if self._worker is None:
+            self._worker = threading.Thread(target=self._loop, name="telegram", daemon=True)
+            self._worker.start()
+        self._outbox.put(text[:4000])
+
+    def _loop(self):
+        while True:
+            text = self._outbox.get()
+            for wait in (5, 30, 120, 600, None):
+                try:
+                    self._post(text)
+                    break
+                except HTTPError as exc:
+                    retry = 0
+                    with contextlib.suppress(Exception):
+                        retry = int(json.loads(exc.read()).get("parameters", {}).get("retry_after", 0))
+                    if exc.code < 500 and exc.code != 429:  # a wrong token or chat id: retrying will not help
+                        LOG.warning("telegram: message refused (HTTP %s); check TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID", exc.code)
+                        break
+                    LOG.warning("telegram: HTTP %s", exc.code)
+                    wait = max(wait or 0, retry) or None
+                except (URLError, OSError) as exc:  # the message never names the token: urllib errors leave out the URL
+                    LOG.warning("telegram: %s", getattr(exc, "reason", exc))
+                if wait is None:
+                    LOG.warning("telegram: message dropped after retries")
+                    break
+                time.sleep(wait)
+
+    def _post(self, text):
+        body = urlencode({"chat_id": self.chat, "text": text, "disable_web_page_preview": "true"}).encode()
+        with urlopen(Request(f"{self.API}/bot{self.token}/sendMessage", body), timeout=20) as resp:
+            resp.read()
+
+
+TELEGRAM = TelegramAlerts()
 ALERT_LOG = AlertLog()
 GL = GLSession()
 LUCI = LuciSession()

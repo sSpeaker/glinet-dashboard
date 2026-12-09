@@ -7,7 +7,11 @@ Config (services.yaml):
       - type: node
         title: Proxmox
         url: http://192.168.8.10:9100        # node_exporter (it serves /metrics)
-        filesystems: ["/", "/DATA"]           # optional: mount points to show (default: every real disk)
+        filesystems: ["/", "/DATA"]           # optional: mount points to show (default: every real disk);
+                                              # a listed one that is not mounted is a critical alert, even right
+                                              # after the dashboard starts
+        # Without the list, a filesystem seen since the dashboard started that disappears (unplugged, not
+        # responding, I/O errors) or turns read-only is a critical alert too, until it is back or the dashboard restarts.
         cpu_temp: {warning: 80, critical: 90} # optional alert thresholds; "off" turns one off
         disk_temp: {warning: 50, critical: 60}
         memory: {warning: 90, critical: off}  # % used
@@ -139,6 +143,30 @@ def filesystems(m, wanted):
     return [{"mount": mount, "size": size, "used": size - free.get(mount, 0)} for mount, size in sorted(rows.values(), key=order)]
 
 
+def watch_filesystems(m, rows, wanted, seen):
+    """Filesystems that went away. node_exporter stops sending a size for a mount it cannot stat (a USB disk that
+    dropped off, a hung FUSE/NTFS mount: device_error=1 with the reason in its label) and forgets an unmounted one,
+    so without this such a disk simply vanished from the card. `seen` (kept between polls) remembers every shown
+    mount: {mount: {"size", "ro"}}. Returns the rows plus one row with "missing" for each mount that is gone, and
+    marks a shown mount that became read-only (ext4 errors=remount-ro) with "readonly"."""
+    errors = {l.get("mountpoint"): l.get("device_error") or "I/O error" for l, v in m.get("node_filesystem_device_error", []) if v}
+    readonly = {l.get("mountpoint"): bool(v) for l, v in m.get("node_filesystem_readonly", [])}
+    shown = set()
+    for f in rows:
+        shown.add(f["mount"])
+        was = seen.setdefault(f["mount"], {"ro": readonly.get(f["mount"], False)})
+        was["size"] = f["size"]
+        if readonly.get(f["mount"]) and not was["ro"]:
+            f["readonly"] = True
+    expected = list(wanted or []) + [mount for mount in seen if mount not in (wanted or [])]
+    for mount in expected:
+        if mount in shown:
+            continue
+        reason = errors.get(mount) or ("not responding" if mount in readonly else "not mounted")
+        rows.append({"mount": mount, "size": seen.get(mount, {}).get("size") or 0, "used": 0, "missing": reason})
+    return rows
+
+
 def containers(m, now):
     if "docker_container_info" not in m:
         return None
@@ -225,8 +253,10 @@ def poll(ctx):
         "load": one(m, "node_load1"), "temp": cpu_temp,
         "mem": {"total": total, "used": total - avail}, "uptime": now - one(m, "node_boot_time_seconds", now),
         "disks": disk_list, "smart_age": smart_age,
-        "fs": [{**f, "level": _level(f["used"] / f["size"] * 100 if f["size"] else 0, ctx.options["filesystem"]) or "good"}
-               for f in filesystems(m, ctx.options["filesystems"])],
+        "fs": [{**f, "level": "critical" if f.get("missing") or f.get("readonly") else
+                _level(f["used"] / f["size"] * 100 if f["size"] else 0, ctx.options["filesystem"]) or "good"}
+               for f in watch_filesystems(m, filesystems(m, ctx.options["filesystems"]), ctx.options["filesystems"],
+                                          mem.setdefault("fs_seen", {}))],
         "net": nics,
         "failed": sorted(l.get("name", "?") for l, v in m.get("node_systemd_unit_state", []) if l.get("state") == "failed" and v == 1),
         "ecc": {"correctable": sum(v for _, v in m.get("node_edac_correctable_errors_total", [])),
@@ -266,6 +296,12 @@ def alerts(d, o):
         if level:
             out.append({"id": "memory", "level": level, "text": f"memory {pct:.0f} % used"})
     for f in d["fs"]:
+        if f.get("missing"):
+            out.append({"id": f"fs:{f['mount']}", "level": "critical", "text": f"{f['mount']} is gone ({f['missing']})"})
+            continue
+        if f.get("readonly"):
+            out.append({"id": f"fs:{f['mount']}", "level": "critical", "text": f"{f['mount']} turned read-only"})
+            continue
         pct = f["used"] / f["size"] * 100 if f["size"] else 0
         level = _level(pct, o["filesystem"])
         if level:

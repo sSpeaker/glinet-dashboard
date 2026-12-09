@@ -43,6 +43,8 @@ history charts kept for 30 days. One small container, one port, configured with 
   - the AdGuard Home tile's info window (a tile with `widget: adguard`) has *15 min*, *30 min* and *1 h* pause buttons right under the address, with *Resume* while paused, so pausing works without the DNS card too.
 - **Alerts:** orange warnings and red critical alerts appear in the middle of the *Network* line: router CPU temperature, memory and load, a router restart, the dashboard losing the router, the WAN going down, a WAN reconnect or public IP change, a speed test below your plan, slow DNS or a slow DNS upstream, plus whatever the card plugins report (a failed service, a container, a certificate about to expire ...). The most severe one is shown with a "+N" badge; hover it for the full list. Thresholds are set under `alerts:` in the config.
 - **Alerts window** (button next to *History*, with the number of active alerts): every active alert with *Acknowledge* (hidden until it clears), *Snooze 1 h* and *Until 08:00* (hidden until then, even if it clears and comes back), and *Show again*. A quiet alert leaves the strip and the button's colour, but shows again at once when it gets worse (warning → critical); service tiles keep their colour. Below: the history of the last 30 days (start, duration, level, whether it was acknowledged), with a filter by level and text. Kept in `/app/data/metrics.db`.
+- **Telegram:** with `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` set, every alert that lasts a minute is sent to that chat (🟠 warning, 🔴 critical), again when it gets worse, and "✅ Resolved after ..." when it clears. Acknowledged and snoozed alerts are not sent, a short blip sends nothing, and a restart of the dashboard sends nothing twice. Level, delay and resolved messages: `alerts.telegram` in the config.
+- **Servers:** a `node` card keeps a filesystem that dropped off (a USB disk that disconnected, a mount that stopped responding) as a red *gone* row with a critical alert instead of leaving it out, and alerts when one turns read-only; mounts listed in its `filesystems:` are expected even right after a restart.
 - **Router at a glance:** hover *Live* for CPU temperature, load, memory, uptime and the last update; the *Devices* button shows the number of connected clients; hover the DNS card title for the upstream servers and their response times.
 - **Services:**
   - grouped tiles with icons that open in the same tab, like a browser start page;
@@ -192,6 +194,7 @@ alerts:                          # optional; these are the defaults, "off" disab
   router_restart_minutes: 15                    # "Router restarted" shown this long; 0 = off
   wan_event_minutes: 15                         # WAN reconnect / IP change shown this long; 0 = off
   speedtest: {download: 1000, upload: 1000, warning: 50, critical: 25}  # plan in Mbps, alert below these %
+  telegram: {level: warning, after_seconds: 60, resolved: true}  # with TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID; level: off = none
 
 groups:
   - name: Media
@@ -320,6 +323,7 @@ To get a key:
 | `LUCI_PORT` | `8080` | LuCI port (WAN counters) |
 | `ADGUARD_PORT` | `3000` | AdGuard Home port on the router |
 | `ADGUARD_USER`, `ADGUARD_PASS` | *(empty)* | AdGuard Home's own login, when AdGuard runs without GL.iNet's `--glinet` mode (its own `users` in `config.yaml`); empty = the GL session is used |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | *(empty)* | Send the alerts to this Telegram chat (a bot from [@BotFather](https://t.me/BotFather); the chat id of a user, group or channel the bot can write to); empty = off. See `alerts.telegram` |
 | `WAN_INTERFACE` | `wan` | OpenWrt interface name of the WAN |
 | `POLL_SECONDS` | `5` | Poll interval, 5-60 |
 | `HEALTH_SECONDS` | `60` | Service status check interval, 15-600 |

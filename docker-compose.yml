@@ -24,6 +24,9 @@ services:
       NPM_PASS: ${NPM_PASS:-}
       HA_TOKEN: ${HA_TOKEN:-}
       AIO_PASS: ${AIO_PASS:-}
+      # Optional: send the alerts to a Telegram chat (see alerts.telegram in the config)
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       LUCI_PORT: "8080"
       ADGUARD_PORT: "3000"
       WAN_INTERFACE: wan
