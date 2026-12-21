@@ -1,0 +1,5 @@
+/* Backups card: the data sets in two columns (status dot, name; hover for each destination), the destinations under them */
+.backrest-sets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.25rem 0.75rem; }
+.backrest-set { display: flex; align-items: center; gap: 0.4375rem; min-width: 0; font-size: 0.8125rem; }
+.backrest-set span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.backrest-dests { display: grid; gap: 0.125rem; }

@@ -1,4 +1,5 @@
-// Server health (node_exporter). Card: big numbers, the CPU / RAM chart, network, free space per filesystem.
+// Server health (node_exporter). Card: big numbers, the CPU / RAM chart, network, free space per filesystem
+// (compact: true in the config: the numbers and filesystems only, half as tall, for two cards in one column).
 // Details window: history charts, Proxmox guests, Docker containers, disks (SMART), filesystems, network.
 (() => {
   const pct = (used, total) => (total ? Math.round(used / total * 100) : null);
@@ -9,7 +10,8 @@
   const ctBad = c => (c.up && c.health === "unhealthy") || c.restarting || (!c.up && c.exit !== 0 && c.policy === "on-failure");
 
   Cards.register("node", {
-    render(body, d, h) {
+    render(body, d, h, card) {
+      const compact = Boolean(card && card.compact);
       const memPct = pct(d.mem.used, d.mem.total);
       const stats = h.stats([
         ["CPU", d.cpu == null ? "–" : [Math.round(d.cpu * 100), "%"]],
@@ -21,20 +23,22 @@
       stats.children[1].dataset.hint = `${h.bytes(d.mem.used).join(" ")} of ${h.bytes(d.mem.total).join(" ")}`;
       stats.children[0].dataset.hint = `${d.cores} cores · load ${d.load == null ? "–" : d.load.toFixed(2)}`;
       // The CPU and RAM labels carry the series keys, like Download / Upload on the Internet card: no separate legend
-      stats.children[0].querySelector(".label").prepend(h.el("i", "key s1"));
-      stats.children[1].querySelector(".label").prepend(h.el("i", "key s2"));
+      if (!compact) {  // a compact card has no chart to key
+        stats.children[0].querySelector(".label").prepend(h.el("i", "key s1"));
+        stats.children[1].querySelector(".label").prepend(h.el("i", "key s2"));
+      }
       body.append(stats);
       // CPU and RAM over the last 30 minutes: same unit, one 0-100 % axis
       // (from the first recorded point: a fresh install has no flat line before its data)
       const from = d.history ? d.history.mem.findIndex(v => v != null) : -1;
-      if (from >= 0 && d.history.mem.length - from > 1) {
+      if (!compact && from >= 0 && d.history.mem.length - from > 1) {
         body.append(h.chart("load", [
           { key: "s1", label: "CPU", values: d.history.cpu.slice(from) },
           { key: "s2", label: "RAM", values: d.history.mem.slice(from) },
         ], { step: d.history.step, max: 100, format: v => [Math.round(v), "%"] }));
       }
       // Network right under the chart, like Received / Sent under the Internet card's chart
-      const nets = d.net.filter(n => n.rx != null);
+      const nets = compact ? [] : d.net.filter(n => n.rx != null);
       if (nets.length) {
         const line = h.el("p", "srv-line node-net");
         nets.forEach((n, i) => {

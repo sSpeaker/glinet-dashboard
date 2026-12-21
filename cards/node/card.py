@@ -7,6 +7,8 @@ Config (services.yaml):
       - type: node
         title: Proxmox
         url: http://192.168.8.10:9100        # node_exporter (it serves /metrics)
+        compact: true                         # optional: numbers and filesystems only (no chart, no network line);
+                                              # compact cards next to each other share one column
         filesystems: ["/", "/DATA"]           # optional: mount points to show (default: every real disk);
                                               # a listed one that is not mounted is a critical alert, even right
                                               # after the dashboard starts

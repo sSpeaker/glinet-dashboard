@@ -3,7 +3,7 @@
 A self-hosted start page with live stats from a **GL.iNet** router: WAN traffic, the router's
 **Network Quality** score, **AdGuard Home** DNS stats and a one-click / nightly **speed test**, next
 to tiles for your homelab services. Plugins add server cards (node_exporter: Proxmox, CasaOS, any Linux
-host) and live values on the tiles (qBittorrent, Nginx Proxy Manager, Home Assistant, AIOStreams), with
+host) and live values on the tiles (qBittorrent, Nginx Proxy Manager, Home Assistant, AIOStreams, Backrest backups), with
 history charts kept for 30 days. One small container, one port, configured with a single YAML file.
 
 ![Dashboard, dark theme](docs/screenshot-dark.jpg)
@@ -73,6 +73,7 @@ history charts kept for 30 days. One small container, one port, configured with 
   - traffic received/sent per day for the last 30 days, with today, 7-day and monthly totals.
 - **Cards and widgets for other services**, each one a small plugin (`cards/<type>/`: `card.py` fetches, `card.js` draws) switched on in the config, as a card next to the router's or as a live value on a service tile. Built in:
   - **node**: a server from Prometheus node_exporter (Proxmox, CasaOS, any Linux host): CPU, memory, temperature, network, free space per filesystem; in its window SMART per disk, failed systemd services, Proxmox VMs / LXCs and Docker containers with CPU trends;
+  - **backrest**: restic backups from Backrest: plans OK, the last backup, a status dot per backed-up data set, per destination; in its window what is backed up where, every plan with its last run and size, the repositories with their checks and prunes, recent hooks; failed and overdue backups as alerts;
   - **qbittorrent**, **npm** (Nginx Proxy Manager), **homeassistant**, **aiostreams**.
 
   The router cards can be switched off the same way. See [Cards](#cards) and [cards/README.md](cards/README.md) for the options and for writing your own.
@@ -232,8 +233,10 @@ cards:
     password_env: QBIT_PASS        # with the password in this environment variable (add it to the compose file)
 ```
 
-The first cards form the top row (three, or four when none is wide like the DNS card); the rest appear in a
-**Servers** row under it. Card alerts join the strip next to *Live*.
+The first cards form the top row (three columns, or four when none is wide like the DNS card); the rest appear
+in a **Servers** row under it. Plugin cards with `compact: true` that follow each other share one column, one under
+the other (a `node` card then leaves out its chart and network line), e.g. a Backups card next to Proxmox and CasaOS
+stacked at the right edge. Card alerts join the strip next to *Live*.
 
 The same plugins work as a **widget** on a service tile: a live value in the tile's second line and a details
 window behind it. `router` and `adguard` are built in and need no options:
@@ -352,7 +355,7 @@ The page is a single static HTML file served by the same process.
 | Alerts | computed by the collector after every poll from the sources above, the history and `alerts:` in the config |
 | Quick links | the page itself (`og:site_name` / `<title>`, `<link rel="icon">`, else `/favicon.ico`), read once by the collector |
 | Wallpaper from the page | Unsplash download link (author from its file name) or, with `UNSPLASH_ACCESS_KEY`, the Unsplash API (author and location); stored in `/app/data/wallpapers` |
-| Plugin cards and widgets | each plugin's `card.py` on its own schedule: node_exporter `/metrics`, qBittorrent `/api/v2/sync/maindata`, NPM `/api/nginx/…`, Home Assistant `/api/states`, AIOStreams `/api/v1/dashboard/…`; `card.js` served from `/cards/<type>/` |
+| Plugin cards and widgets | each plugin's `card.py` on its own schedule: node_exporter `/metrics`, qBittorrent `/api/v2/sync/maindata`, NPM `/api/nginx/…`, Home Assistant `/api/states`, AIOStreams `/api/v1/dashboard/…`, Backrest `/v1.Backrest/GetConfig`, `GetSummaryDashboard`, `GetOperations`; `card.js` served from `/cards/<type>/` |
 | Charts in details windows, availability | `/app/data/metrics.db` (SQLite): the collector records every metric itself, whether a page is open or not |
 | Collection rotation | Unsplash API: `/photos/random?collections=&count=30` (random order, 30 photos per request) or `/collections/{id}/photos` (collection order), downloads counted for the photographer as Unsplash asks |
 

@@ -350,7 +350,7 @@ def plugin_card(item, where, default_id, default_title=None):
     """A plugin card from its config mapping: options checked by the plugin, secrets left as *_env names."""
     ctype = str(item["type"])
     plugin = PLUGINS.get(ctype)
-    options = {k: v for k, v in item.items() if k not in ("type", "id", "title", "wide", "link")}
+    options = {k: v for k, v in item.items() if k not in ("type", "id", "title", "wide", "compact", "link")}
     check = getattr(plugin["module"], "check", None)
     try:
         options = check(dict(options)) if check else options
@@ -371,6 +371,7 @@ def plugin_card(item, where, default_id, default_title=None):
     return {"id": card_id, "type": ctype, "builtin": False, "options": options,
             "title": str(item.get("title") or default_title or plugin["title"]), "interval": plugin["interval"],
             "wide": bool(item.get("wide", plugin["wide"])),
+            "compact": bool(item.get("compact", False)),  # cards next to each other with it share one column
             "url": link or (url if url.startswith(("http://", "https://")) else "")}
 
 

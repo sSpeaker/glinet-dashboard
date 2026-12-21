@@ -31,13 +31,15 @@ groups:
 ```
 
 - **Built-in plugins** live in `cards/` in this repository and the image: `node`, `qbittorrent`, `npm`,
-  `homeassistant`, `aiostreams`. Their options are documented at the top of each `card.py`.
+  `homeassistant`, `aiostreams`, `backrest`. Their options are documented at the top of each `card.py`.
 - **Your own plugins** go into `config/cards/<type>/` (on CasaOS: `/DATA/AppData/glinet-dashboard/config/cards/`).
   They are loaded at start-up, so restart the container after adding one. A plugin there with the name of a
   built-in one replaces it.
-- The first cards of `cards:` form the top row (three, or four when none of them is wide); the rest go to the
-  **Servers** row. `id` (default: the type; letters, digits, `-`, `_`) tells two cards of one type apart,
-  `title` overrides the plugin's title, `wide: true` makes a card as wide as the DNS card.
+- The first cards of `cards:` form the top row (three columns, or four when none of them is wide); the rest go
+  to the **Servers** row. `id` (default: the type; letters, digits, `-`, `_`) tells two cards of one type apart,
+  `title` overrides the plugin's title, `wide: true` makes a card as wide as the DNS card, and `compact: true`
+  cards that follow each other share one column, one under the other. card.js sees it as `card.compact` and
+  should then draw a shorter card (`node` drops its chart and network line).
 - **Secrets** never go into the YAML: an option `password_env: QBIT_PASS` names an environment variable, and
   the plugin reads it with `ctx.secret("password")`. The page never receives a plugin's options.
 
@@ -159,6 +161,7 @@ a table. Insert text with `textContent` or the helpers, never `innerHTML` with d
 | [`npm`](npm/) | Nginx Proxy Manager: proxy hosts, days until the first certificate expires; details: certificates and hosts | `username` + `password_env` (a view-only user is enough) |
 | [`homeassistant`](homeassistant/) | chosen entities (sensors, weather, climate); details: all of them and pending updates | `token_env`: a long-lived access token; `entities:` |
 | [`aiostreams`](aiostreams/) | requests, usenet streams; details: CPU / memory, usenet providers, addons, failed tasks, error log | `username` + `password_env` of a dashboard user |
+| [`backrest`](backrest/) | restic backups from Backrest: plans OK, last backup, a status dot per data set; details: what is backed up where, plans, repositories (check / prune), hooks | `username` + `password_env` of a Backrest user of its own; optional `names:` for readable rows |
 
 A service tile linked to a container or a guest of a `node` card also gets that container's CPU / memory
 charts in its info window. The link is found by name (the service name equals the container name, the image
