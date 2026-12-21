@@ -1,0 +1,10 @@
+[Unit]
+Description=Measure Backrest repositories for node_exporter every 15 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

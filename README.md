@@ -73,7 +73,7 @@ history charts kept for 30 days. One small container, one port, configured with 
   - traffic received/sent per day for the last 30 days, with today, 7-day and monthly totals.
 - **Cards and widgets for other services**, each one a small plugin (`cards/<type>/`: `card.py` fetches, `card.js` draws) switched on in the config, as a card next to the router's or as a live value on a service tile. Built in:
   - **node**: a server from Prometheus node_exporter (Proxmox, CasaOS, any Linux host): CPU, memory, temperature, network, free space per filesystem; in its window SMART per disk, failed systemd services, Proxmox VMs / LXCs and Docker containers with CPU trends;
-  - **backrest**: restic backups from Backrest: plans OK, the last backup, a status dot per backed-up data set, per destination; in its window what is backed up where, every plan with its last run and size, the repositories with their checks and prunes, recent hooks; failed and overdue backups as alerts;
+  - **backrest**: restic backups from Backrest: plans OK, the last backup, a status dot per backed-up data set, per destination its status and the space the backups take / free there (with `backrest-storage-textfile` on the Backrest host); in its window what is backed up where, every plan with its last run and size, the repositories with their checks and prunes, recent hooks; failed and overdue backups as alerts;
   - **qbittorrent**, **npm** (Nginx Proxy Manager), **homeassistant**, **aiostreams**.
 
   The router cards can be switched off the same way. See [Cards](#cards) and [cards/README.md](cards/README.md) for the options and for writing your own.

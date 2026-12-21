@@ -42,6 +42,23 @@
     box.append(h.el("div", "muted", [human(p.schedule), p.size && h.bytes(p.size).join(" ")].filter(Boolean).join(" · ")));
     return box;
   };
+  // Space the backups take on a destination / free there (backrest-storage-textfile through node_exporter):
+  // repositories with the same name are added up, the free space is the storage's own
+  const spaceOf = (d, dest, h) => {
+    const st = d.storage || {}, rs = (d.repos || []).filter(r => r.label === dest && r.used != null);
+    if (st.error) return h.warn("space ?", st.error);
+    if (!rs.length) return null;
+    const used = rs.reduce((a, r) => a + r.used, 0), frees = rs.map(r => r.free).filter(v => v != null);
+    const free = frees.length ? Math.min(...frees) : null, total = rs.find(r => r.total != null);
+    const out = h.el("span", "backrest-space");
+    out.append(h.el("strong", null, h.bytes(used).join(" ")), " / ", free == null ? "?" : h.bytes(free).join(" "), " free");
+    const age = st.time ? d.now - st.time : null;
+    out.dataset.hint = [`Backups take ${h.bytes(used).join(" ")} on ${dest} (${rs.map(r => r.id).join(", ")})`,
+      free != null && `${h.bytes(free).join(" ")} free${total ? ` of ${h.bytes(total.total).join(" ")}` : ""}`,
+      age != null && `measured ${durationAgo(age)}`].filter(Boolean).join("\n");
+    if (age != null && age > 3 * 3600) out.classList.add("srv-warn");  // the timer stopped: old numbers
+    return out;
+  };
   const healthy = p => p.last && (p.last.status === "STATUS_SUCCESS" || p.last.status === "STATUS_WARNING");
   const newest = d => Math.max(0, ...d.plans.map(p => p.last_ok || 0));
   const state = (p, h) => {
@@ -67,8 +84,17 @@
       for (const dest of dests(d)) {
         const ps = d.plans.filter(p => p.dest === dest), good = ps.filter(healthy).length;
         const bad = ps.filter(p => p.last && p.last.status === "STATUS_ERROR").map(p => p.name);
-        lines.append(h.line([`${dest}: ${good}/${ps.length} ok`, bad.length && h.warn(`failed: ${bad.join(", ")}`),
-                            ps.some(p => p.running) && `running: ${ps.filter(p => p.running).map(p => p.name).join(", ")}`]));
+        const running = ps.filter(p => p.running).map(p => p.name);
+        // the status gives way (cut with "…", full text on hover); the space on the right always stays whole
+        const line = h.el("p", "srv-line backrest-dest"), status = h.el("span", "backrest-status");
+        [`${dest}: ${good}/${ps.length} ok`, bad.length && h.warn(`failed: ${bad.join(", ")}`), running.length && `⟳ ${running.join(", ")}`]
+          .filter(Boolean).forEach((part, i) => { if (i) status.append(" · "); status.append(part); });
+        status.dataset.hint = [`${dest}: ${good} of ${ps.length} plans ok`, bad.length && `failed: ${bad.join(", ")}`,
+                               running.length && `running now: ${running.join(", ")}`].filter(Boolean).join("\n");
+        line.append(status);
+        const space = spaceOf(d, dest, h);
+        if (space) line.append(space);
+        lines.append(line);
       }
       // What is backed up: one dot per data set, the worst of its destinations (the same rules as the alerts)
       const grid = h.el("div", "backrest-sets"), rank = { critical: 3, warning: 2, good: 1 };
@@ -96,9 +122,10 @@
           p.size ? h.bytes(p.size).join(" ") : "–",
           when(p.next),
         ])));
-      body.append(h.heading(`Repositories · ${d.repos.length}`), h.table(["Repository", "Where", "Latest snapshot", "Backups 30 d", "Added 30 d", "Last check", "Last prune"],
+      body.append(h.heading(`Repositories · ${d.repos.length}`), h.table(["Repository", "Where", "Latest snapshot", "On storage", "Free there", "Backups 30 d", "Added 30 d", "Last check", "Last prune"],
         d.repos.map(r => [
           r.id, r.label, h.bytes(r.size).join(" "),
+          r.used == null ? "–" : h.bytes(r.used).join(" "), r.free == null ? "–" : h.bytes(r.free).join(" "),
           r.failed30 ? h.warn(`${r.ok30} ok, ${r.failed30} failed`) : `${r.ok30} ok`,
           h.bytes(r.added30).join(" "),
           r.check ? (r.check.status === "STATUS_ERROR" ? h.warn(`failed ${ago(d.now, r.check.time)}`, r.check.message) : ago(d.now, r.check.time)) : "not yet",

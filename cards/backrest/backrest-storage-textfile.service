@@ -1,0 +1,8 @@
+[Unit]
+Description=Backrest repository sizes and free space for node_exporter (textfile collector)
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/backrest-storage-textfile
+Nice=10

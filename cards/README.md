@@ -161,7 +161,7 @@ a table. Insert text with `textContent` or the helpers, never `innerHTML` with d
 | [`npm`](npm/) | Nginx Proxy Manager: proxy hosts, days until the first certificate expires; details: certificates and hosts | `username` + `password_env` (a view-only user is enough) |
 | [`homeassistant`](homeassistant/) | chosen entities (sensors, weather, climate); details: all of them and pending updates | `token_env`: a long-lived access token; `entities:` |
 | [`aiostreams`](aiostreams/) | requests, usenet streams; details: CPU / memory, usenet providers, addons, failed tasks, error log | `username` + `password_env` of a dashboard user |
-| [`backrest`](backrest/) | restic backups from Backrest: plans OK, last backup, a status dot per data set; details: what is backed up where, plans, repositories (check / prune), hooks | `username` + `password_env` of a Backrest user of its own; optional `names:` for readable rows |
+| [`backrest`](backrest/) | restic backups from Backrest: plans OK, last backup, a status dot per data set; details: what is backed up where, plans, repositories (check / prune), hooks | `username` + `password_env` of a Backrest user of its own; optional `names:` for readable rows; optional `storage:` (node_exporter with [`backrest-storage-textfile`](backrest/backrest-storage-textfile)) for the space used / free per destination |
 
 A service tile linked to a container or a guest of a `node` card also gets that container's CPU / memory
 charts in its info window. The link is found by name (the service name equals the container name, the image

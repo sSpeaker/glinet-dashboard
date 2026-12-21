@@ -3,3 +3,8 @@
 .backrest-set { display: flex; align-items: center; gap: 0.4375rem; min-width: 0; font-size: 0.8125rem; }
 .backrest-set span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .backrest-dests { display: grid; gap: 0.125rem; }
+/* a destination: its status on the left, the space its backups take / free there on the right */
+.backrest-dest { display: flex; gap: 0.75rem; }
+.backrest-status { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.backrest-space { margin-left: auto; flex: none; font-variant-numeric: tabular-nums; }
+.backrest-space strong { color: var(--fg); font-weight: 600; }

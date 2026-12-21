@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Space used by each Backrest repository and free on its storage, for node_exporter's textfile collector.
+
+Runs on the Docker host of Backrest (as root, from backrest-storage-textfile.timer every 15 minutes). It reads the
+repositories from Backrest's config.json and measures each with the rclone inside the Backrest container (read-only:
+`rclone size` counts the repository's files, `rclone about` asks the storage for its free space), so a local disk
+and an rclone remote (Google Drive, S3, ...) are measured the same way. Writes <textfile dir>/backrest_storage.prom:
+
+  backrest_repo_bytes{repo}            bytes the repository takes on its storage (after deduplication and compression)
+  backrest_storage_free_bytes{repo}    free space on the storage it lives on (a Drive account, a disk)
+  backrest_storage_total_bytes{repo}   size of that storage, when the storage tells
+
+The backrest card reads them with `storage: <node_exporter address>`. Environment: BACKREST_CONTAINER (default
+backrest), BACKREST_CONFIG (config.json inside the container, default /config/config.json), TEXTFILE_DIR (default
+/var/lib/node_exporter/textfile). A repository that cannot be measured is left out and the rest are still written.
+"""
+import json
+import os
+import subprocess
+import sys
+
+CONTAINER = os.environ.get("BACKREST_CONTAINER", "backrest")
+CONFIG = os.environ.get("BACKREST_CONFIG", "/config/config.json")
+TEXTFILE_DIR = os.environ.get("TEXTFILE_DIR", "/var/lib/node_exporter/textfile")
+
+
+def inside(*args, timeout=600):
+    return subprocess.run(["docker", "exec", CONTAINER, *args], check=True, capture_output=True, text=True,
+                          timeout=timeout).stdout
+
+
+def label(value):
+    return str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
+
+
+def main():
+    repos = json.loads(inside("cat", CONFIG, timeout=30)).get("repos") or []
+    lines = ["# HELP backrest_repo_bytes Bytes the Backrest repository takes on its storage",
+             "# TYPE backrest_repo_bytes gauge",
+             "# HELP backrest_storage_free_bytes Free space on the storage of the Backrest repository",
+             "# TYPE backrest_storage_free_bytes gauge",
+             "# HELP backrest_storage_total_bytes Size of the storage of the Backrest repository",
+             "# TYPE backrest_storage_total_bytes gauge"]
+    about = {}  # one `rclone about` per storage (two repositories on one Drive ask once)
+    for repo in repos:
+        rid, uri = str(repo.get("id") or ""), str(repo.get("uri") or "")
+        if not rid or not (uri.startswith("rclone:") or uri.startswith("/")):
+            continue  # sftp:, s3:, rest: ... need restic's own credentials: not measured
+        path = uri[len("rclone:"):] if uri.startswith("rclone:") else uri
+        root = path.split(":", 1)[0] + ":" if ":" in path else path
+        try:
+            used = json.loads(inside("rclone", "size", "--json", path))["bytes"]
+            if root not in about:
+                about[root] = json.loads(inside("rclone", "about", "--json", root, timeout=60))
+        except (subprocess.SubprocessError, ValueError, KeyError) as exc:
+            print(f"{rid}: {exc}", file=sys.stderr)
+            continue
+        lines.append(f'backrest_repo_bytes{{repo="{label(rid)}"}} {int(used)}')
+        if about[root].get("free") is not None:
+            lines.append(f'backrest_storage_free_bytes{{repo="{label(rid)}"}} {int(about[root]["free"])}')
+        if about[root].get("total") is not None:
+            lines.append(f'backrest_storage_total_bytes{{repo="{label(rid)}"}} {int(about[root]["total"])}')
+    os.makedirs(TEXTFILE_DIR, exist_ok=True)
+    tmp = os.path.join(TEXTFILE_DIR, ".backrest_storage.prom.tmp")
+    with open(tmp, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    os.replace(tmp, os.path.join(TEXTFILE_DIR, "backrest_storage.prom"))  # node_exporter never reads half a file
+
+
+if __name__ == "__main__":
+    main()

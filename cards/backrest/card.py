@@ -9,6 +9,8 @@ Config (services.yaml), as a card or as the widget of a service tile:
       grace_hours: 12                      # optional: how late a scheduled backup may be before a warning
       ignore_plans: []                     # optional: plan ids that never raise alerts
       alerts: false                        # optional: no alerts from this one (e.g. a tile next to a card of the same Backrest)
+      storage: http://192.168.8.20:9100    # optional: node_exporter of the Backrest host with backrest-storage-textfile:
+                                           #   space each repository takes and free space on its storage
       names:                               # optional: readable names; plans with the same name form one row of the
         repos:                             #   "what goes where" table, one column per repository name
           local: Seagate disk
@@ -16,6 +18,13 @@ Config (services.yaml), as a card or as the widget of a service tile:
         plans:
           apps-local: {name: App data, what: "/DATA/AppData, /etc"}
           apps-gdrive: {name: App data}    # `what` defaults to the plan's paths
+
+Space used and free: Backrest does not know them, so backrest-storage-textfile (next to this file, with its
+.service / .timer) measures each repository with rclone every 15 minutes on the Backrest host and hands the numbers
+to node_exporter's textfile collector; `storage:` is that node_exporter. Install on the Backrest host:
+    install -m 755 backrest-storage-textfile /usr/local/bin/
+    install -m 644 backrest-storage-textfile.service backrest-storage-textfile.timer /etc/systemd/system/
+    systemctl daemon-reload && systemctl enable --now backrest-storage-textfile.timer
 
 Read-only: POST /v1.Authentication/Login, then /v1.Backrest/GetConfig (plans, schedules, repos),
 GetSummaryDashboard (last backups per plan and repo) and GetOperations (the last checks, prunes and hooks).
@@ -25,6 +34,7 @@ backup for longer than its schedule allows plus grace_hours (warning; critical a
 check failed (critical) or prune failed (warning); a hook (e.g. a script that collects configs) failed in the last day
 and no backup of its plan has succeeded since.
 """
+import re
 import time
 
 TYPE = "backrest"
@@ -47,6 +57,10 @@ def check(options):
         raise ValueError("ignore_plans must be a list of plan ids")
     options["ignore_plans"] = [str(p) for p in ignore]
     options["alerts"] = options.get("alerts", True) is not False
+    storage = str(options.get("storage") or "")
+    if storage and not storage.startswith(("http://", "https://")):
+        raise ValueError("storage must be the node_exporter address, e.g. http://192.168.8.20:9100")
+    options["storage"] = storage.rstrip("/")
     names = options.get("names") or {}
     if not isinstance(names, dict):
         raise ValueError("names must have repos: and plans: maps")
@@ -216,9 +230,19 @@ def poll(ctx):
                       "ok30": int(r.get("backupsSuccessLast30days") or 0), "failed30": int(r.get("backupsFailed30days") or 0),
                       "added30": int(r.get("bytesAddedLast30days") or 0),
                       "check": last_task.get((r["id"], "check")), "prune": last_task.get((r["id"], "prune"))})
+    storage = {"error": None, "time": None}
+    if ctx.options["storage"]:
+        try:
+            sizes, storage["time"] = _storage(ctx)
+            for r in repos:
+                r.update(sizes.get(r["id"], {}))
+            if not sizes:
+                storage["error"] = "no backrest_* metrics: is backrest-storage-textfile running?"
+        except Exception as exc:  # a missing number must not take the whole card down
+            storage["error"] = f"storage: {exc}"
     # hooks of the last week, only of plans that still exist (a renamed or removed plan keeps its old runs in the log)
     current = {p["id"] for p in plans}
-    return {"now": now, "plans": plans, "repos": repos,
+    return {"now": now, "plans": plans, "repos": repos, "storage": storage,
             "hooks": [dict(v, name=k) for k, v in sorted(hooks.items())
                       if now - v["time"] < 7 * DAY and (not v["plan"] or v["plan"] in current)]}
 
@@ -230,6 +254,25 @@ def _ago(seconds):
     if seconds < 2 * DAY:
         return f"{seconds / 3600:.0f} h"
     return f"{seconds / DAY:.0f} days"
+
+
+STORAGE_METRICS = {"backrest_repo_bytes": "used", "backrest_storage_free_bytes": "free", "backrest_storage_total_bytes": "total"}
+
+
+def _storage(ctx):
+    """{repo id: {used, free, total}} and the age of the numbers, from node_exporter (backrest-storage-textfile)."""
+    resp = ctx.request("GET", ctx.options["storage"] + "/metrics", timeout=10)
+    if resp.status != 200:
+        raise ValueError(f"node_exporter answered HTTP {resp.status}")
+    out, mtime = {}, None
+    for line in resp.text().splitlines():
+        if line.startswith("backrest_"):
+            m = re.match(r'(\w+)\{repo="((?:[^"\\]|\\.)*)"\}\s+(\S+)', line)
+            if m and m[1] in STORAGE_METRICS:
+                out.setdefault(m[2].replace('\\"', '"').replace("\\\\", "\\"), {})[STORAGE_METRICS[m[1]]] = float(m[3])
+        elif line.startswith("node_textfile_mtime_seconds") and "backrest_storage.prom" in line:
+            mtime = float(line.rsplit(None, 1)[1])
+    return out, mtime
 
 
 def _plan_alerts(p, now, grace):
