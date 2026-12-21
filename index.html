@@ -2633,6 +2633,7 @@ function setupCards(cards, assets) {
   for (const type of ["internet", "quality", "dns"]) {
     document.querySelector(`[data-card="${type}"]`).hidden = !cardList.some(c => c.builtin && c.type === type);
   }
+  for (const card of cardList) if (!card.builtin) cardTypeOf[card.id] = card.type;  // a card's window can be a tile's (card.service)
   for (const [id, article] of Object.entries(pluginArticles)) {  // cards taken out of the config
     if (!cardList.some(c => c.id === id)) { article.remove(); delete pluginArticles[id]; }
   }
@@ -2774,6 +2775,8 @@ function drawCardDetails(snap) {
   if (cardOpen.startsWith("tile:")) { renderTileInfo(snap, SERVICES[Number(cardOpen.slice(5))]); return; }
   const card = cardList.find(c => c.id === cardOpen), impl = card && cardImpls[card.type];
   if (!card || !impl || !impl.details) { $("card-dialog").close(); return; }
+  // A card that stands for a service (addr:, host:, container: ... on the card): the tile's info window, its details below
+  if (card.service) { renderTileInfo(snap, { ...card.service, key: `card-${card.id}`, widget: { id: card.id, type: card.type, builtin: false } }); return; }
   $("card-dialog-title").textContent = card.title;
   drawPluginDetails($("card-dialog-body"), card, impl, false);
 }
@@ -3007,7 +3010,7 @@ function renderTileInfo(snap, svc) {
   const charts = serviceCharts(snap, svc, r);
   if (charts.length) {
     const draws = [];
-    body.append(historyBlock(`details:svc-${SERVICES.indexOf(svc)}`, draws, charts));
+    body.append(historyBlock(`details:${svc.key || `svc-${SERVICES.indexOf(svc)}`}`, draws, charts));
     draws.forEach(f => f());
   }
   const w = svc.widget;

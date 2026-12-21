@@ -346,11 +346,25 @@ class CardPlugins:
 PLUGINS = CardPlugins()
 
 
+# A card can stand in for a service tile: with these its details window starts like the tile's info window
+# (address, LAN address, status and availability, response time and container / guest charts)
+CARD_SERVICE_KEYS = ("host", "addr", "check", "container", "guest")
+
+
+def card_service(item, where, title, url):
+    """The service a card stands for, or None when the card has none of CARD_SERVICE_KEYS."""
+    if not any(item.get(k) not in (None, "") for k in CARD_SERVICE_KEYS):
+        return None
+    return {"name": title, "url": url, "host": str(item.get("host") or ""), "addr": str(item.get("addr") or ""),
+            "check": health_target(item, where, url) if url else "",
+            "container": str(item.get("container") or ""), "guest": str(item.get("guest") or "")}
+
+
 def plugin_card(item, where, default_id, default_title=None):
     """A plugin card from its config mapping: options checked by the plugin, secrets left as *_env names."""
     ctype = str(item["type"])
     plugin = PLUGINS.get(ctype)
-    options = {k: v for k, v in item.items() if k not in ("type", "id", "title", "wide", "compact", "link")}
+    options = {k: v for k, v in item.items() if k not in ("type", "id", "title", "wide", "compact", "link") + CARD_SERVICE_KEYS}
     check = getattr(plugin["module"], "check", None)
     try:
         options = check(dict(options)) if check else options
@@ -368,11 +382,14 @@ def plugin_card(item, where, default_id, default_title=None):
     link = str(item.get("link") or "")
     if link and not link.startswith(("http://", "https://")):
         raise ValueError(f"{where} ({ctype}): link must start with http:// or https://")
+    title = str(item.get("title") or default_title or plugin["title"])
+    page_url = link or (url if url.startswith(("http://", "https://")) else "")
     return {"id": card_id, "type": ctype, "builtin": False, "options": options,
-            "title": str(item.get("title") or default_title or plugin["title"]), "interval": plugin["interval"],
+            "title": title, "interval": plugin["interval"],
             "wide": bool(item.get("wide", plugin["wide"])),
             "compact": bool(item.get("compact", False)),  # cards next to each other with it share one column
-            "url": link or (url if url.startswith(("http://", "https://")) else "")}
+            "service": card_service(item, f"{where} ({ctype})", title, page_url),
+            "url": page_url}
 
 
 BUILTIN_WIDGETS = ("router", "adguard")   # data the dashboard collects anyway
@@ -2303,7 +2320,8 @@ class HealthChecks:
         config = SITE.get()["config"]
         if not config:
             return
-        targets = sorted({svc["check"] for group in config["groups"] for svc in group["services"] if svc["check"]})
+        targets = sorted({svc["check"] for group in config["groups"] for svc in group["services"] if svc["check"]}
+                         | {c["service"]["check"] for c in config["cards"] if c.get("service") and c["service"]["check"]})
         with ThreadPoolExecutor(max_workers=16) as pool:
             results = dict(zip(targets, pool.map(self.probe, targets)))
         now, current = time.time(), {}

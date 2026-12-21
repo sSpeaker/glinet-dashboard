@@ -40,6 +40,10 @@ groups:
   `title` overrides the plugin's title, `wide: true` makes a card as wide as the DNS card, and `compact: true`
   cards that follow each other share one column, one under the other. card.js sees it as `card.compact` and
   should then draw a shorter card (`node` drops its chart and network line).
+- A card can stand in for a service tile: with the tile's `host`, `addr`, `check`, `container` or `guest` on the
+  card (and `link` as its address), ⤢ opens the tile's info window (address, LAN address, status and
+  availability, response time, the container's or guest's CPU / RAM) with the plugin's details below, and `addr`
+  is probed like a tile's. No need for a tile of the same service next to the card.
 - **Secrets** never go into the YAML: an option `password_env: QBIT_PASS` names an environment variable, and
   the plugin reads it with `ctx.secret("password")`. The page never receives a plugin's options.
 

@@ -236,7 +236,9 @@ cards:
 The first cards form the top row (three columns, or four when none is wide like the DNS card); the rest appear
 in a **Servers** row under it. Plugin cards with `compact: true` that follow each other share one column, one under
 the other (a `node` card then leaves out its chart and network line), e.g. a Backups card next to Proxmox and CasaOS
-stacked at the right edge. Card alerts join the strip next to *Live*.
+stacked at the right edge. A card with a service's `host`, `addr` or `container` opens that service's info window
+(status, availability, response time, container CPU / RAM) above its own details, so it needs no tile of its own.
+Card alerts join the strip next to *Live*.
 
 The same plugins work as a **widget** on a service tile: a live value in the tile's second line and a details
 window behind it. `router` and `adguard` are built in and need no options:
