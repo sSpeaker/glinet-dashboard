@@ -32,6 +32,7 @@ html { font-size: max(16px, min(1.2vw, 2vh)); }
   --good: #0ca30c;
   --warning: #fab219;
   --critical: #d03b3b;
+  --info: #2f6fde;
   --display: "Unbounded", "Arial Black", system-ui, sans-serif;
   --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
@@ -149,6 +150,7 @@ section h2::after { content: ""; flex: 1; height: 1px; background: var(--line); 
 /* Second line of a tile: the widget's live value or the response time; it opens the service's info window */
 .tile-live { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font: 0.75rem/1.4 var(--body); font-variant-numeric: tabular-nums; }
 .tile-live.warning { color: var(--warning); }
+.tile-live.info { color: var(--accent); }
 .tile-live.idle { opacity: 0.6; }
 .tile-live.critical { color: var(--critical); }
 /* A widget's value opens its details window */
@@ -303,6 +305,8 @@ footer .source[href]:hover { color: var(--accent); text-decoration: underline; }
 .alert #alert-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 0.25rem; }
 .alert .more { flex: none; min-width: 1.5rem; padding: 0.125rem 0.4375rem; border-radius: 0.3125rem; font: 700 0.75rem/1.2 var(--body); text-align: center; font-variant-numeric: tabular-nums; }
 .alert .more:empty { display: none; }
+.alert.info { background: var(--info); color: #fff; }
+.alert.info .more { background: #fff; color: var(--info); }
 .alert.warning { background: var(--warning); color: #241a00; }
 .alert.warning .more { background: #241a00; color: var(--warning); }
 .alert.critical { background: var(--critical); color: #fff; }
@@ -314,6 +318,7 @@ footer .source[href]:hover { color: var(--accent); text-decoration: underline; }
 /* Alerts button: the number of active alerts; coloured while one of them is not acknowledged or snoozed */
 #alerts-open .n { min-width: 1rem; margin: -0.125rem -0.25rem -0.125rem 0; padding: 0.125rem 0.3125rem; border-radius: 0.25rem; color: var(--muted); font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
 #alerts-open .n:empty { display: none; }
+#alerts-open .n.info { background: var(--info); color: #fff; }
 #alerts-open .n.warning { background: var(--warning); color: #241a00; }
 #alerts-open .n.critical { background: var(--critical); color: #fff; }
 /* Alerts window: active alerts with their actions, then the history of the last 30 days */
@@ -321,6 +326,7 @@ footer .source[href]:hover { color: var(--accent); text-decoration: underline; }
 .al-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.375rem; }
 .al-item { display: grid; grid-template-columns: 0.25rem minmax(0, 1fr) auto; align-items: center; gap: 0.75rem; padding: 0.5rem 0.625rem 0.5rem 0.5rem; border: 1px solid var(--line); border-radius: 0.5rem; background: var(--chip); }
 .al-mark { align-self: stretch; border-radius: 0.125rem; background: var(--warning); }
+.al-item.info .al-mark, .al-history li.info .lvl { background: var(--info); }
 .al-item.critical .al-mark, .al-history li.critical .lvl { background: var(--critical); }
 .al-item.quiet .al-mark { background: var(--line); }
 .al-item.quiet .al-text { color: var(--muted); }
@@ -1751,7 +1757,7 @@ function renderAlerts(snap) {
   $("alert-text").textContent = alerts[0].text;
   $("alert-more").textContent = alerts.length > 1 ? `+${alerts.length - 1}` : "";
   pill.dataset.hintTitle = alerts.length > 1 ? `${alerts.length} alerts` : "";
-  pill.dataset.hint = alerts.map(a => `${a.level === "critical" ? "Critical" : "Warning"}: ${a.text}`).join("\n")
+  pill.dataset.hint = alerts.map(a => `${levelName(a.level)}: ${a.text}`).join("\n")
     + (quiet ? `\n${quiet} more acknowledged or snoozed (Alerts)` : "");
   if (tipOwner === pill) hintTip(pill);
 }
@@ -2275,8 +2281,8 @@ $("history").addEventListener("click", e => { if (e.target === $("history")) $("
 // Alerts window: active alerts with acknowledge / snooze, history of the last 30 days
 // ---------------------------------------------------------------------------
 let alertHistory = null, alertLevelFilter = "all", alertIds = null, alertError = {}, alertDrawn = "";
-const ALERT_LEVELS = [{ key: "all", label: "All" }, { key: "critical", label: "Critical" }, { key: "warning", label: "Warning" }];
-const levelName = l => (l === "critical" ? "Critical" : "Warning");
+const ALERT_LEVELS = [{ key: "all", label: "All" }, { key: "critical", label: "Critical" }, { key: "warning", label: "Warning" }, { key: "info", label: "Info" }];
+const levelName = l => ({ critical: "Critical", info: "Info" })[l] || "Warning";
 // Snooze "until tomorrow": the next 08:00 on this computer's clock
 function nextMorning() {
   const d = new Date();
@@ -2943,14 +2949,14 @@ function widgetData(snap, id) {
   const src = snap.sources[type ? BUILTIN_SOURCE[type] : `card:${id}`];
   return src && src.data;
 }
-// Worst level among the alerts of one card or widget ("critical", "warning" or ""): tiles and cards take
+// Worst level among the alerts of one card or widget ("critical", "warning", "info" or ""): tiles and cards take
 // their colour from the same alerts as the strip next to "Live", so the thresholds live in one place
 function alertLevel(snap, id) {
   const alerts = ((snap.sources.alerts || {}).data) || [];
   const mine = id.startsWith("svc:") ? a => (BUILTIN_ALERTS[id.slice(4)] || []).some(k => a.id === k || a.id.startsWith(`${k}:`))
     : a => a.id === `card:${id}` || a.id.startsWith(`card:${id}:`);
   const levels = alerts.filter(mine).map(a => a.level);
-  return levels.includes("critical") ? "critical" : levels.includes("warning") ? "warning" : "";
+  return ["critical", "warning", "info"].find(l => levels.includes(l)) || "";
 }
 
 function renderTiles(snap) {

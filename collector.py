@@ -235,8 +235,8 @@ def normalize_telegram(raw):
     level = raw.get("level", TELEGRAM_ALERT["level"])
     if level in (False, None, "off"):
         level = None
-    elif level not in ("warning", "critical"):
-        raise ValueError("alerts.telegram.level must be warning, critical or off")
+    elif level not in ("info", "warning", "critical"):
+        raise ValueError("alerts.telegram.level must be info, warning, critical or off")
     resolved = raw.get("resolved", TELEGRAM_ALERT["resolved"])
     if not isinstance(resolved, bool):
         raise ValueError("alerts.telegram.resolved must be true or false")
@@ -1054,7 +1054,8 @@ def _ago(seconds):
 def compute_alerts(state):
     """Warnings and critical conditions shown next to "Live" on the page, most severe first.
 
-    [{"id", "level": "warning"|"critical", "text"}]; thresholds come from alerts: in services.yaml.
+    [{"id", "level": "info"|"warning"|"critical", "text"}]; thresholds come from alerts: in services.yaml.
+    "info" is only shown on the page: no Telegram message by default, and the status light ignores it.
     """
     site = SITE.get()["config"] or {}
     cfg = site.get("alerts") or normalize_alerts({})
@@ -1111,7 +1112,7 @@ def compute_alerts(state):
             check("dns_upstream_ms", up.get("avg_ms"), f"Slow DNS upstream {up['name'].removesuffix(':53')}: {up.get('avg_ms')} ms",
                   key=f"dns_upstream_ms:{up['name']}")
     alerts += card_alerts(state, (site.get("cards") or []) + (site.get("widgets") or []))
-    alerts.sort(key=lambda a: a["level"] != "critical")
+    alerts.sort(key=lambda a: -AlertLog.RANK[a["level"]])
     return alerts
 
 
@@ -1779,7 +1780,7 @@ def card_alerts(state, cards):
             try:
                 for a in hook(src["data"], card["options"]) or []:
                     alerts.append({"id": f"card:{card['id']}:{a.get('id', '')}", "text": f"{card['title']}: {a['text']}",
-                                   "level": a.get("level") if a.get("level") in ("warning", "critical") else "warning"})
+                                   "level": a.get("level") if a.get("level") in AlertLog.RANK else "warning"})
             except Exception as exc:
                 LOG.warning("card %s alerts: %s", card["id"], exc)
     return alerts
@@ -1790,13 +1791,13 @@ class AlertLog:
     GRACE seconds (a missed poll or a flapping value does not split it). Two ways to quiet an alert:
     - acknowledge: until this occurrence ends, so it shows again if the problem comes back;
     - snooze until a time (per alert id, also across occurrences).
-    Both lapse when the alert gets worse (warning -> critical). A quiet alert stays in /api/status with
+    Both lapse when the alert gets worse (info -> warning -> critical). A quiet alert stays in /api/status with
     "acked": true: the page leaves it out of the strip next to "Live", the status light ignores it.
     Database errors never break the alerts themselves: the log then only lives in memory.
     """
 
     GRACE, KEEP_DAYS, SNOOZE_MAX = 60, 30, 7 * 86400
-    RANK = {"warning": 1, "critical": 2}
+    RANK = {"info": 0, "warning": 1, "critical": 2}
     # "... 14 min 57 s ago", "... · just now", "(3 h ago)": true on the page, wrong a week later in the history
     AGO = re.compile(r"\s*(?:·\s*|\()?(?:just now|(?:\d+\s*(?:d|h|min|m|s)\s*)+ago)\)?\s*$")
 
@@ -1950,7 +1951,7 @@ class TelegramAlerts:
 
     API = "https://api.telegram.org"
     WARMUP = 180
-    ICON = {"warning": "🟠", "critical": "🔴"}
+    ICON = {"info": "🔵", "warning": "🟠", "critical": "🔴"}
 
     def __init__(self):
         self.token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()

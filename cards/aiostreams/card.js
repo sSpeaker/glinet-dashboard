@@ -6,10 +6,10 @@
   const when = ts => new Date(ts * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
   Cards.register("aiostreams", {
-    // Tile: what it is doing; orange only when usenet or an addon is in trouble (decided by the collector)
+    // Tile: what it is doing; coloured only when usenet or an addon is in trouble (level decided by the collector)
     tile(d, h) {
       const u = d.usenet;
-      return { text: u.streams ? `▶ ${u.streams} · ↓${h.byteRate(u.speed).join("")}` : `${d.requests_24h} requests today`, level: d.trouble ? "warning" : "" };
+      return { text: u.streams ? `▶ ${u.streams} · ↓${h.byteRate(u.speed).join("")}` : `${d.requests_24h} requests today`, level: d.trouble };
     },
     // Charts for the service window: different units, so two charts
     charts: (d, h) => [

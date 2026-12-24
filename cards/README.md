@@ -80,7 +80,8 @@ def details(ctx, data):
     return {"items": ctx.memory.get("items", [])[:300]}
 
 def alerts(data, options):
-    """Optional. Warnings and critical alerts for the strip next to "Live"; the card title is prefixed. They
+    """Optional. Alerts for the strip next to "Live", level info, warning or critical (info: page only, no
+    Telegram message by default, ignored by the status light); the card title is prefixed. They
     also colour the card's tile, so thresholds live here, not in card.js."""
     if data["cpu"] > options["warn_at"]:
         return [{"id": "cpu", "level": "warning", "text": f"CPU at {data['cpu']:.0%}"}]

@@ -7,6 +7,8 @@ Config (services.yaml), as a card or as the widget of a service tile:
       url: http://192.168.8.20:3123
       username: admin                  # a dashboard user of AIOStreams
       password_env: AIO_PASS           # the password itself goes into this environment variable
+      addon_alerts: info               # optional: level of the alert for a failing addon: warning (default),
+                                       # info (page only: no Telegram, no status light) or off
 
 Logs in like the web UI (POST /api/v1/auth/login, a session cookie), then only reads /api/v1/dashboard/...
 """
@@ -25,6 +27,12 @@ def check(options):
         raise ValueError("url must be the AIOStreams address, e.g. http://192.168.8.20:3123")
     if not options.get("username") or not options.get("password_env"):
         raise ValueError("username and password_env are required (the dashboard API needs a login)")
+    level = options.get("addon_alerts", "warning")
+    if level is False:  # YAML reads a bare off as false
+        level = "off"
+    if level not in ("warning", "info", "off"):
+        raise ValueError("addon_alerts must be warning, info or off")
+    options["addon_alerts"] = level
     return options
 
 
@@ -116,9 +124,11 @@ def poll(ctx):
         "log_errors": sum(1 for l in recent if l.get("level") in ("error", "fatal")),
         "log_warnings": sum(1 for l in recent if l.get("level") == "warn"),
         "series": {"cpu": ctx.series("cpu"), "rss": ctx.series("rss")},
-        # Orange tile: usenet or an addon in trouble (a failed background task is only an alert)
-        "trouble": any(p.get("enabled") and (pool.get(p["id"]) or p.get("live") or {}).get("tripped") for p in usenet.get("providers") or [])
-                   or any(_failing(a.get("requests", 0), a.get("errors", 0)) for a in addons.get("addons") or []),
+        # Colour of the tile: usenet in trouble, else the level of addon_alerts while an addon fails
+        # (a failed background task is only an alert)
+        "trouble": "warning" if any(p.get("enabled") and (pool.get(p["id"]) or p.get("live") or {}).get("tripped") for p in usenet.get("providers") or [])
+                   else ctx.options["addon_alerts"] if ctx.options["addon_alerts"] != "off"
+                   and any(_failing(a.get("requests", 0), a.get("errors", 0)) for a in addons.get("addons") or []) else "",
     }
 
 
@@ -139,7 +149,7 @@ def alerts(d, options):
             out.append({"id": f"provider:{p['name']}", "level": "warning", "text": f"usenet provider {p['name']} is tripped (too many errors)"})
     for t in d["failed_tasks"]:
         out.append({"id": f"task:{t['name']}", "level": "warning", "text": f"task \"{t['name']}\" failed: {t['error'][:80]}"})
-    for a in d["addons"]:
+    for a in d["addons"] if options["addon_alerts"] != "off" else []:
         if _failing(a["requests"], a["errors"]):
-            out.append({"id": f"addon:{a['name']}", "level": "warning", "text": f"addon {a['name']}: {a['errors']} of {a['requests']} requests failed today"})
+            out.append({"id": f"addon:{a['name']}", "level": options["addon_alerts"], "text": f"addon {a['name']}: {a['errors']} of {a['requests']} requests failed today"})
     return out
