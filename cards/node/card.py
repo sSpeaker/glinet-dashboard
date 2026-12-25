@@ -297,17 +297,18 @@ def alerts(d, o):
         level = _level(pct, o["memory"])
         if level:
             out.append({"id": "memory", "level": level, "text": f"memory {pct:.0f} % used"})
+    # Every kind of problem has an id of its own: an acknowledged "94 % full" must not hide that the disk is gone
     for f in d["fs"]:
         if f.get("missing"):
-            out.append({"id": f"fs:{f['mount']}", "level": "critical", "text": f"{f['mount']} is gone ({f['missing']})"})
+            out.append({"id": f"fs:{f['mount']}:gone", "level": "critical", "text": f"{f['mount']} is gone ({f['missing']})"})
             continue
         if f.get("readonly"):
-            out.append({"id": f"fs:{f['mount']}", "level": "critical", "text": f"{f['mount']} turned read-only"})
+            out.append({"id": f"fs:{f['mount']}:readonly", "level": "critical", "text": f"{f['mount']} turned read-only"})
             continue
         pct = f["used"] / f["size"] * 100 if f["size"] else 0
         level = _level(pct, o["filesystem"])
         if level:
-            out.append({"id": f"fs:{f['mount']}", "level": level, "text": f"{f['mount']} is {pct:.0f} % full"})
+            out.append({"id": f"fs:{f['mount']}:full", "level": level, "text": f"{f['mount']} is {pct:.0f} % full"})
     for disk in d["disks"]:
         bad = {k: v for k, v in disk["bad"].items() if v}
         if disk["healthy"] is False or bad:
@@ -318,8 +319,8 @@ def alerts(d, o):
             out.append({"id": f"disk_temp:{disk['disk']}", "level": level, "text": f"{disk['name']} at {disk['temp']:.0f} °C"})
     if d["disks"] and d.get("smart_age") and d["smart_age"] > o["smart_max_age_minutes"] * 60:
         out.append({"id": "smart_age", "level": "warning", "text": f"SMART data is {d['smart_age'] / 3600:.0f} h old"})
-    if d["failed"]:
-        out.append({"id": "failed", "level": "warning", "text": f"failed service{'s' if len(d['failed']) > 1 else ''}: {', '.join(d['failed'][:3])}"})
+    for unit in d["failed"]:
+        out.append({"id": f"failed:{unit}", "level": "warning", "text": f"failed service: {unit}"})
     if d["ecc"]["uncorrectable"]:
         out.append({"id": "ecc", "level": "critical", "text": f"{d['ecc']['uncorrectable']:.0f} uncorrectable memory errors"})
     elif d["ecc"]["correctable"]:

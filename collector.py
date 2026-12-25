@@ -29,7 +29,8 @@ Sources (all read-only):
   link     GL WS    /ws   cable.status                  WAN protocol, public IP, gateway
   vpn      GL WS    /ws   vpnclient.status              VPN client tunnels: enabled, connecting/connected
   health   TCP connect to each tile's addr (host:port) every HEALTH_SECONDS: status dots on the tiles
-  clients  GL RPC   /rpc  clients.get_list              speed and traffic per device, new devices
+  clients  GL RPC   /rpc  clients.get_list              devices online and the top downloaders; new devices
+  devices  (same call) the whole device list: not in /api/status, served by /api/devices
   wan      LuCI     :8080/ubus  network.interface dump  WAN uptime and L3 device
                                luci-rpc getNetworkDevices  WAN byte counters
   dns      AdGuard  :3000/control/stats, /control/status  (GL sid as the Admin-Token cookie, or Basic auth
@@ -38,6 +39,7 @@ Sources (all read-only):
 import base64
 import contextlib
 import copy
+import gzip
 import hashlib
 import http.cookiejar
 import importlib.util
@@ -720,26 +722,55 @@ class LuciSession(Session):
 
 
 class State:
-    """Latest sample per source; on failure the last good data is kept and flagged with the error."""
+    """Latest sample per source; on failure the last good data is kept and flagged with the error.
+
+    A source is turned into JSON once, when it arrives: /api/status joins those strings, and /api/events sends
+    a page only the sources whose data or error changed since its last message (changes()). The sources in
+    DETAIL are too big to travel with every status and have an endpoint of their own.
+    """
+
+    DETAIL = frozenset({"devices"})
 
     def __init__(self):
-        self._lock = threading.Lock()
+        self._lock = threading.Condition()
         self._sources = {}
+        self._json = {}      # name -> its data as JSON
+        self._touched = {}   # name -> sequence number of its last ok() / fail()
+        self._changed = {}   # name -> sequence number of the last time its data or error changed
+        self._gone = {}      # name of a pruned source -> sequence number
+        self._seq = 0
         self._logged = {}
 
     def ok(self, name, data):
+        text = json.dumps(data)
         with self._lock:
+            previous = self._sources.get(name)
+            self._seq += 1
+            if previous is None or previous.get("error") is not None or self._json.get(name) != text:
+                self._changed[name] = self._seq
+            self._touched[name] = self._seq
+            self._json[name] = text
+            self._gone.pop(name, None)
             self._sources[name] = {"data": data, "updated": time.time(), "error": None}
             recovered = self._logged.pop(name, None)
+            self._lock.notify_all()
         if recovered:
             LOG.info("%s recovered", name)
 
     def fail(self, name, exc):
         message = str(exc) or type(exc).__name__
         with self._lock:
-            self._sources.setdefault(name, {"data": None, "updated": None})["error"] = message
+            src = self._sources.setdefault(name, {"data": None, "updated": None})
+            self._seq += 1
+            if src.get("error") != message:
+                self._changed[name] = self._seq
+            self._touched[name] = self._seq
+            self._json.setdefault(name, "null")
+            self._gone.pop(name, None)
+            src["error"] = message
             repeated = self._logged.get(name) == message
             self._logged[name] = message
+            self._lock.notify_all()
         if not repeated:
             LOG.warning("%s: %s", name, message)
 
@@ -756,11 +787,38 @@ class State:
         with self._lock:
             for name in [n for n in self._sources if n.startswith(prefix) and n[len(prefix):] not in keep]:
                 del self._sources[name]
+                for known in (self._json, self._touched, self._changed):
+                    known.pop(name, None)
+                self._seq += 1
+                self._gone[name] = self._seq
                 self._logged.pop(name, None)
+            self._lock.notify_all()
+
+    def _entry(self, name):
+        src = self._sources[name]
+        return f'{json.dumps(name)}: {{"data": {self._json[name]}, "updated": {json.dumps(src.get("updated"))}, "error": {json.dumps(src.get("error"))}}}'
 
     def snapshot(self):
         with self._lock:
-            return json.dumps({"now": time.time(), "interval": POLL_SECONDS, "sources": self._sources})
+            sources = ", ".join(self._entry(name) for name in self._sources if name not in self.DETAIL)
+        return f'{{"now": {json.dumps(time.time())}, "interval": {POLL_SECONDS}, "sources": {{{sources}}}}}'
+
+    def changes(self, seen, timeout):
+        """What happened after sequence number `seen` (0: a page that knows nothing yet), waiting up to `timeout`
+        seconds for it. Returns (sequence number, message): the message is a JSON object with "sources" (the ones
+        whose data or error changed, whole), "fresh" (polled again with the same result: name -> updated) and
+        "gone" (removed with their card); "full" says the page must forget what it had."""
+        with self._lock:
+            if seen and self._seq <= seen:
+                self._lock.wait(timeout)
+            whole = {n for n, seq in self._changed.items() if seq > seen and n not in self.DETAIL}
+            fresh = {n: self._sources[n].get("updated") for n, seq in self._touched.items()
+                     if seq > seen and n not in whole and n not in self.DETAIL}
+            gone = [n for n, seq in self._gone.items() if seq > seen] if seen else []
+            sources = ", ".join(self._entry(name) for name in self._sources if name in whole)
+            seq = self._seq
+        return seq, (f'{{"now": {json.dumps(time.time())}, "interval": {POLL_SECONDS}, "full": {json.dumps(not seen)}, '
+                     f'"sources": {{{sources}}}, "fresh": {json.dumps(fresh)}, "gone": {json.dumps(gone)}}}')
 
 
 def poll_router(gl):
@@ -1116,10 +1174,20 @@ def compute_alerts(state):
     return alerts
 
 
+def poll_clients(gl, state):
+    """The device list is a source of its own ("devices": /api/devices, for the Devices window). Every status
+    carries only what the page always shows: how many are online and who downloads the most right now."""
+    full = DEVICES.poll(gl)
+    state.ok("devices", full)
+    online = [d for d in full["devices"] if d["online"]]
+    top = sorted((d for d in online if d["down"] >= 1000), key=lambda d: -d["down"])[:3]
+    return {"online": len(online), "total": len(full["devices"]), "top": [{"name": d["name"], "down": d["down"]} for d in top]}
+
+
 def poll_loop(gl, luci, state):
     wan = WanCounters()
     jobs = (("router", lambda: poll_router(gl)), ("wan", lambda: wan.poll(luci)), ("dns", lambda: poll_dns(gl)),
-            ("clients", lambda: DEVICES.poll(gl)))
+            ("clients", lambda: poll_clients(gl, state)))
     while True:
         started = time.monotonic()
         for name, job in jobs:
@@ -1442,6 +1510,7 @@ class Metrics:
                     conn = sqlite3.connect(self.path, timeout=10, check_same_thread=False)
                     conn.execute("PRAGMA journal_mode=WAL")
                     conn.execute("PRAGMA synchronous=NORMAL")
+                    conn.execute("PRAGMA journal_size_limit=4194304")  # the -wal file shrinks back after a big write (it had grown to 30 MB)
                     # Sorts and GROUP BY (compact) need temp space; the container's root file system is read-only,
                     # so a temp file in /tmp fails with "disk I/O error" (SQLITE_IOERR_GETTEMPPATH)
                     conn.execute("PRAGMA temp_store=MEMORY")
@@ -1482,10 +1551,15 @@ class Metrics:
             acc[0] += value
             acc[1] += 1
 
-    def flush(self):
-        """Write the buffered points; on failure they go back into the buffer for the next try."""
+    def flush(self, everything=False):
+        """Write the buffered points; on failure they go back into the buffer for the next try.
+        The slot still being filled stays in the buffer (its row would be replaced by the second half of the
+        slot at the next flush) unless `everything` is asked for, at shutdown."""
+        current = int(time.time() // self.SLOT * self.SLOT)
         with self._lock:
-            writing, self._buffer = self._buffer, {}
+            writing = {key: acc for key, acc in self._buffer.items() if everything or key[1] < current}
+            for key in writing:
+                del self._buffer[key]
         if not writing:
             return
         try:
@@ -1791,12 +1865,14 @@ class AlertLog:
     GRACE seconds (a missed poll or a flapping value does not split it). Two ways to quiet an alert:
     - acknowledge: until this occurrence ends, so it shows again if the problem comes back;
     - snooze until a time (per alert id, also across occurrences).
+    After a restart the occurrences from the database stay open for WARMUP seconds: the cards are still loading,
+    and closing them would lose their acknowledgements.
     Both lapse when the alert gets worse (info -> warning -> critical). A quiet alert stays in /api/status with
     "acked": true: the page leaves it out of the strip next to "Live", the status light ignores it.
     Database errors never break the alerts themselves: the log then only lives in memory.
     """
 
-    GRACE, KEEP_DAYS, SNOOZE_MAX = 60, 30, 7 * 86400
+    GRACE, WARMUP, KEEP_DAYS, SNOOZE_MAX = 60, 180, 30, 7 * 86400
     RANK = {"info": 0, "warning": 1, "critical": 2}
     # "... 14 min 57 s ago", "... · just now", "(3 h ago)": true on the page, wrong a week later in the history
     AGO = re.compile(r"\s*(?:·\s*|\()?(?:just now|(?:\d+\s*(?:d|h|min|m|s)\s*)+ago)\)?\s*$")
@@ -1810,6 +1886,7 @@ class AlertLog:
         self._open = None     # key -> occurrence dict, loaded from the database on first use
         self._snooze = {}     # key -> {"until", "level"}
         self._last = []       # the alerts of the last update, as compute_alerts() returned them
+        self._born = time.time()
         self._purged = 0.0
 
     def _load(self):
@@ -1818,7 +1895,7 @@ class AlertLog:
             with METRICS.tx() as db:
                 for row in db.execute("SELECT id, key, level, text, started, seen, ack_at, ack_level, ack_kind FROM alerts WHERE ended IS NULL"):
                     rid, key, level, text, started, seen, ack_at, ack_level, ack_kind = row
-                    self._open[key] = {"row": rid, "level": level, "text": text, "started": started, "seen": seen, "written": seen,
+                    self._open[key] = {"row": rid, "level": level, "text": text, "started": started, "seen": seen, "written": seen, "restored": True,
                                        "ack_at": ack_at if ack_kind == "ack" else None, "ack_level": ack_level}
                 found = db.execute("SELECT value FROM meta WHERE key = 'alert_snooze'").fetchone()
             self._snooze = json.loads(found[0]) if found else {}
@@ -1856,13 +1933,15 @@ class AlertLog:
                 elif self.RANK[level] > self.RANK[o["level"]]:  # worse than ever in this occurrence
                     o["level"] = level
                     self._db("UPDATE alerts SET level = ?, text = ? WHERE id = ?", (level, self._plain(a["text"]), o["row"]))
-                o["text"], o["seen"] = a["text"], now
+                o["text"], o["seen"], o["restored"] = a["text"], now, False
                 if o["ack_at"] and self.RANK[level] > self.RANK[o["ack_level"]]:  # worse than when acknowledged
                     o["ack_at"] = o["ack_level"] = None
                 if now - o["written"] >= 60:  # how long it lasted survives a restart
                     o["written"] = now
                     self._db("UPDATE alerts SET seen = ?, text = ? WHERE id = ?", (now, self._plain(a["text"]), o["row"]))
             for key, o in list(self._open.items()):
+                if o.get("restored") and now - self._born < self.WARMUP:
+                    continue
                 if key not in seen and now - o["seen"] > self.GRACE:
                     self._db("UPDATE alerts SET ended = ?, seen = ?, text = ? WHERE id = ?",
                              (o["seen"], o["seen"], self._plain(o["text"]), o["row"]))
@@ -1944,13 +2023,16 @@ class TelegramAlerts:
     An alert is sent once it has lasted after_seconds (a blip sends nothing) and is not acknowledged or snoozed,
     again when it gets worse (warning -> critical), and a sent alert that clears gets a "resolved" message (an alert
     clears after AlertLog.GRACE without it). Alerts of one poll go out as one message, from a thread of their own, so
-    a slow or unreachable Telegram never holds up the polls. What was sent is kept in the meta table: a restart sends
+    a slow or unreachable Telegram never holds up the polls; what cannot be delivered (the internet is down) is
+    retried for KEEP_SECONDS and then says how late it is. What was sent is kept in the meta table: a restart sends
     nothing twice, and for WARMUP seconds after a start a sent alert that has not come back yet (the cards are still
     loading) is not reported as resolved.
     """
 
     API = "https://api.telegram.org"
     WARMUP = 180
+    RETRY_SECONDS = (5, 30, 120, 600)   # the last one repeats
+    KEEP_SECONDS, LATE_SECONDS = 86400, 300
     ICON = {"info": "🔵", "warning": "🟠", "critical": "🔴"}
 
     def __init__(self):
@@ -2028,30 +2110,35 @@ class TelegramAlerts:
         if self._worker is None:
             self._worker = threading.Thread(target=self._loop, name="telegram", daemon=True)
             self._worker.start()
-        self._outbox.put(text[:4000])
+        self._outbox.put((time.time(), text[:4000]))
 
     def _loop(self):
         while True:
-            text = self._outbox.get()
-            for wait in (5, 30, 120, 600, None):
-                try:
-                    self._post(text)
-                    break
-                except HTTPError as exc:
-                    retry = 0
-                    with contextlib.suppress(Exception):
-                        retry = int(json.loads(exc.read()).get("parameters", {}).get("retry_after", 0))
-                    if exc.code < 500 and exc.code != 429:  # a wrong token or chat id: retrying will not help
-                        LOG.warning("telegram: message refused (HTTP %s); check TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID", exc.code)
-                        break
-                    LOG.warning("telegram: HTTP %s", exc.code)
-                    wait = max(wait or 0, retry) or None
-                except (URLError, OSError) as exc:  # the message never names the token: urllib errors leave out the URL
-                    LOG.warning("telegram: %s", getattr(exc, "reason", exc))
-                if wait is None:
-                    LOG.warning("telegram: message dropped after retries")
-                    break
-                time.sleep(wait)
+            self._deliver(*self._outbox.get())
+
+    def _deliver(self, queued, text):
+        attempt = 0
+        while True:
+            late, retry_after = time.time() - queued, 0
+            try:
+                self._post(text + (f"\n(delayed by {_duration(late)})" if late > self.LATE_SECONDS else ""))
+                return
+            except HTTPError as exc:
+                with contextlib.suppress(Exception):
+                    retry_after = int(json.loads(exc.read()).get("parameters", {}).get("retry_after", 0))
+                if exc.code < 500 and exc.code != 429:  # a wrong token or chat id: retrying will not help
+                    LOG.warning("telegram: message refused (HTTP %s); check TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID", exc.code)
+                    return
+                LOG.warning("telegram: HTTP %s", exc.code)
+            except OSError as exc:  # URLError included; the message never names the token: urllib errors leave out the URL
+                LOG.warning("telegram: %s", getattr(exc, "reason", exc))
+            except Exception as exc:  # a broken answer must not end the thread; only the type: the text may hold the URL
+                LOG.warning("telegram: %s", type(exc).__name__)
+            if late > self.KEEP_SECONDS:
+                LOG.warning("telegram: message dropped after %s of retries", _duration(late))
+                return
+            time.sleep(max(self.RETRY_SECONDS[min(attempt, len(self.RETRY_SECONDS) - 1)], retry_after))
+            attempt += 1
 
     def _post(self, text):
         body = urlencode({"chat_id": self.chat, "text": text, "disable_web_page_preview": "true"}).encode()
@@ -2095,12 +2182,12 @@ class WanReconnect:
         previous = str(ipv4.get("ip") or "").split("/")[0] or None
         try:
             result = self._luci.call("file", "exec", {"command": "/sbin/ifup", "params": [WAN_INTERFACE]}) or {}
+            if result.get("code") not in (None, 0):
+                raise RuntimeError(f"ifup {WAN_INTERFACE} failed: {(result.get('stderr') or '').strip() or result.get('code')}")
         except Exception:
             with self._lock:
                 self._last = 0.0  # a failed call should not block a retry
             raise
-        if result.get("code") not in (None, 0):
-            raise RuntimeError(f"ifup {WAN_INTERFACE} failed: {(result.get('stderr') or '').strip() or result.get('code')}")
         LOG.info("WAN reconnect: ifup %s (IP before: %s)", WAN_INTERFACE, previous or "unknown")
         return {"previous_ip": previous, "started": time.time()}
 QUOTES = QuoteOfTheDay(Path(os.environ.get("QUOTE_CACHE", ROOT / "data" / "quotes.json")))
@@ -3190,19 +3277,108 @@ class SpeedtestSchedule:
 SCHEDULE = SpeedtestSchedule(ROOT / "data" / "schedule.json", SPEEDTEST, STATE)
 
 
+class StaticFiles:
+    """The page's own files (index.html, plugin card.js / card.css, fonts): read and compressed once per version
+    of the file; the ETag lets a browser that has it skip the download."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._files = {}
+
+    def get(self, path):
+        stat = path.stat()
+        version = (stat.st_mtime_ns, stat.st_size)
+        with self._lock:
+            known = self._files.get(path)
+            if known and known["version"] == version:
+                return known
+        raw = path.read_bytes()
+        entry = {"version": version, "raw": raw, "gzip": gzip.compress(raw, 9, mtime=0), "etag": '"%x-%x"' % version}
+        with self._lock:
+            self._files[path] = entry
+        return entry
+
+
+STATIC = StaticFiles()
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "glinet-dashboard"
 
+    COMPRESSIBLE = ("text/", "application/json", "image/svg+xml")
+    EVENT_WAIT = 5        # a message at least this often, so the page knows the time and that the stream is alive
+    EVENT_STREAMS = 32    # pages listening at once; the next one is told to poll instead
+    _streams = threading.BoundedSemaphore(EVENT_STREAMS)
+
+    def handle_one_request(self):
+        try:
+            super().handle_one_request()
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True  # the page went away in the middle of an answer: nothing to report
+
+    def _gzip_ok(self):
+        return "gzip" in self.headers.get("Accept-Encoding", "")
+
     def _send(self, code, body, mime, cache="no-store", headers=None):
+        headers = dict(headers or {})
+        if len(body) >= 1024 and mime.startswith(self.COMPRESSIBLE) and "Content-Encoding" not in headers:
+            headers["Vary"] = "Accept-Encoding"
+            if self._gzip_ok():
+                body, headers["Content-Encoding"] = gzip.compress(body, 5, mtime=0), "gzip"
         self.send_response(code)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
-        for name, value in (headers or {}).items():
+        for name, value in headers.items():
             self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
+
+    def _file(self, path, mime, cache="no-cache"):
+        """One of the page's own files: 304 when the browser already has this version, gzip when it helps."""
+        entry = STATIC.get(path)
+        if self.headers.get("If-None-Match") == entry["etag"]:
+            self.send_response(304)
+            self.send_header("ETag", entry["etag"])
+            self.send_header("Cache-Control", cache)
+            self.end_headers()
+            return
+        headers, body = {"ETag": entry["etag"]}, entry["raw"]
+        if mime.startswith(self.COMPRESSIBLE):
+            headers["Vary"] = "Accept-Encoding"
+            if self._gzip_ok():
+                body, headers["Content-Encoding"] = entry["gzip"], "gzip"
+        self._send(200, body, mime, cache=cache, headers=headers)
+
+    def _events(self):
+        """GET /api/events[?every=<1-10 s>]: server-sent events instead of polling /api/status. The first message
+        is the whole status; every later one carries only the sources that changed (State.changes), at most one
+        message per `every` seconds. Each `data:` line is one JSON object."""
+        try:
+            every = min(10.0, max(1.0, float((parse_qs(urlsplit(self.path).query).get("every") or ["1"])[0])))
+        except ValueError:
+            every = 1.0
+        if not self._streams.acquire(blocking=False):
+            self._json(503, {"error": "too many pages are listening; poll /api/status"})
+            return
+        try:
+            self.connection.settimeout(30)  # a page that stopped reading must not hold this thread for ever
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Accel-Buffering", "no")  # nginx (Nginx Proxy Manager) passes each event on at once
+            self.end_headers()
+            seen = 0
+            while True:
+                seen, message = STATE.changes(seen, self.EVENT_WAIT)
+                self.wfile.write(b"data: " + message.encode() + b"\n\n")
+                self.wfile.flush()
+                time.sleep(every)
+        except OSError:
+            pass  # the page was closed
+        finally:
+            self._streams.release()
 
     def _asset(self, rel):
         """Images from the config folder (background, icons/); nothing else is reachable."""
@@ -3223,6 +3399,18 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path == "/api/status":
             self._send(200, STATE.snapshot().encode(), "application/json")
+        elif path == "/api/events":
+            self._events()
+        elif path == "/api/devices":  # the Devices window: every device the router knows, with live speeds
+            src = STATE.source("devices")
+            self._json(200, {"now": time.time(), "devices": (src.get("data") or {}).get("devices") or [],
+                             "updated": src.get("updated"), "error": STATE.source("clients").get("error")})
+        elif path.startswith("/fonts/"):
+            file = ROOT / "fonts" / path[len("/fonts/"):]
+            if re.fullmatch(r"/fonts/[\w-]+\.woff2", path) and file.is_file():
+                self._file(file, "font/woff2", cache="public, max-age=2592000")
+            else:
+                self.send_error(404)
         elif path == "/api/config":
             self._json(200, site_config())
         elif path == "/api/metrics":
@@ -3265,12 +3453,11 @@ class Handler(BaseHTTPRequestHandler):
             parts = path.split("/")
             file = PLUGINS.asset(parts[2], parts[3]) if len(parts) == 4 else None
             if file:
-                mime = "text/javascript; charset=utf-8" if file.suffix == ".js" else "text/css; charset=utf-8"
-                self._send(200, file.read_bytes(), mime, cache="no-cache")
+                self._file(file, "text/javascript; charset=utf-8" if file.suffix == ".js" else "text/css; charset=utf-8")
             else:
                 self.send_error(404)
         elif path in ("/", "/index.html"):
-            self._send(200, INDEX.read_bytes(), "text/html; charset=utf-8")
+            self._file(INDEX, "text/html; charset=utf-8")
         else:
             self.send_error(404)
 
@@ -3449,7 +3636,7 @@ if __name__ == "__main__":
     threading.Thread(target=CARDS.loop, name="cards", daemon=True).start()
     threading.Thread(target=METRICS.loop, name="metrics", daemon=True).start()
     def shutdown(signum, frame):  # docker stop: keep the last minute of metrics and traffic
-        METRICS.flush()
+        METRICS.flush(everything=True)
         HISTORY.flush()
         raise SystemExit(0)
     signal.signal(signal.SIGTERM, shutdown)

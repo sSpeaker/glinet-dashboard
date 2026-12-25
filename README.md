@@ -43,7 +43,7 @@ history charts kept for 30 days. One small container, one port, configured with 
   - the AdGuard Home tile's info window (a tile with `widget: adguard`) has *15 min*, *30 min* and *1 h* pause buttons right under the address, with *Resume* while paused, so pausing works without the DNS card too.
 - **Alerts:** blue info notes, orange warnings and red critical alerts appear in the middle of the *Network* line: router CPU temperature, memory and load, a router restart, the dashboard losing the router, the WAN going down, a WAN reconnect or public IP change, a speed test below your plan, slow DNS or a slow DNS upstream, plus whatever the card plugins report (a failed service, a container, a certificate about to expire ...). The most severe one is shown with a "+N" badge; hover it for the full list. Thresholds are set under `alerts:` in the config. An info note is for the page only: by default it is not sent to Telegram, and a status light that reads `/api/status` should ignore it (e.g. failing AIOStreams addons with `addon_alerts: info`).
 - **Alerts window** (button next to *History*, with the number of active alerts): every active alert with *Acknowledge* (hidden until it clears), *Snooze 1 h* and *Until 08:00* (hidden until then, even if it clears and comes back), and *Show again*. A quiet alert leaves the strip and the button's colour, but shows again at once when it gets worse (info → warning → critical); service tiles keep their colour. Below: the history of the last 30 days (start, duration, level, whether it was acknowledged), with a filter by level and text. Kept in `/app/data/metrics.db`.
-- **Telegram:** with `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` set, every alert that lasts a minute is sent to that chat (🟠 warning, 🔴 critical; 🔵 info only with `level: info`), again when it gets worse, and "✅ Resolved after ..." when it clears. Acknowledged and snoozed alerts are not sent, a short blip sends nothing, and a restart of the dashboard sends nothing twice. Level, delay and resolved messages: `alerts.telegram` in the config.
+- **Telegram:** with `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` set, every alert that lasts a minute is sent to that chat (🟠 warning, 🔴 critical; 🔵 info only with `level: info`), again when it gets worse, and "✅ Resolved after ..." when it clears. Acknowledged and snoozed alerts are not sent, a short blip sends nothing, and a restart of the dashboard sends nothing twice. While Telegram cannot be reached (the internet is down) messages wait for up to a day and then say how late they are. Level, delay and resolved messages: `alerts.telegram` in the config.
 - **Servers:** a `node` card keeps a filesystem that dropped off (a USB disk that disconnected, a mount that stopped responding) as a red *gone* row with a critical alert instead of leaving it out, and alerts when one turns read-only; mounts listed in its `filesystems:` are expected even right after a restart.
 - **Router at a glance:** hover *Live* for CPU temperature, load, memory, uptime and the last update; the *Devices* button shows the number of connected clients; hover the DNS card title for the upstream servers and their response times.
 - **Services:**
@@ -62,6 +62,7 @@ history charts kept for 30 days. One small container, one port, configured with 
   - Google search box, clock and a tab icon;
   - hover the clock for the time in other cities (`page.world_clock`);
   - hints wait a moment before appearing (`page.hint_delay`), so they do not pop up while the mouse passes by;
+  - light on the browser and the network: the collector pushes only what changed (server-sent events, about once a second, so the speed chart moves every second; polling is the fallback), answers are gzip-compressed and the page itself is re-downloaded only when it changed, fonts come from the dashboard itself (no request leaves the LAN for them, and the page looks the same with the internet down), a part of the page is redrawn only when its data changed, a tab nobody looks at closes its stream (and catches up when shown again), and the animations (cards and charts coming in on load, numbers gliding to new values, a ripple on "Live" with every answer, cross-fading wallpapers and themes) use only transform and opacity and never loop; *Settings → Animations* or the system's "reduce motion" turns them off;
   - quote of the day in the bottom-left corner, downloaded daily and cached for offline use; the author's name links to Wikipedia;
   - background image with the photographer and location in the bottom-right corner (the location opens Google Maps): set it in the config, paste an Unsplash photo link in *Settings*, or let it rotate through an Unsplash collection with ‹ › and "don't show again" buttons (see [Wallpaper from the page](#wallpaper-from-the-page));
   - light/dark/auto theme with a switch.
@@ -361,7 +362,12 @@ The page is a single static HTML file served by the same process.
 | Charts in details windows, availability | `/app/data/metrics.db` (SQLite): the collector records every metric itself, whether a page is open or not |
 | Collection rotation | Unsplash API: `/photos/random?collections=&count=30` (random order, 30 photos per request) or `/collections/{id}/photos` (collection order), downloads counted for the photographer as Unsplash asks |
 
-Endpoints: `GET /api/status`, `GET /api/config`, `GET /api/quote`, `GET /assets/…` (images from the config folder),
+Endpoints: `GET /api/status` (everything the page shows, as one JSON object),
+`GET /api/events[?every=<seconds, 1-10>]` (the same as [server-sent events](https://developer.mozilla.org/docs/Web/API/Server-sent_events): the first
+message is the whole status with `"full": true`, later ones carry only the changed sources in `sources`, the ones polled again with the same
+result in `fresh` (name → time) and removed ones in `gone`; the page uses it and falls back to polling `/api/status`),
+`GET /api/devices` (every device the router knows; `/api/status` only has `clients`: how many are online and the top downloaders),
+`GET /api/config`, `GET /api/quote`, `GET /assets/…` (images from the config folder),
 `POST /api/speedtest` with `{"enable": true|false}`, `POST /api/wan/reconnect` with `{}`,
 `POST /api/dns/protection` with `{"enabled": false, "minutes": 30}` or `{"enabled": true}`,
 `POST /api/vpn` with `{"tunnel_id": 1234, "enabled": true|false}`,
@@ -407,8 +413,11 @@ GL_PASS='...' docker compose up -d
 
 The page is plain HTML/CSS/JS in `index.html`; `collector.py` is the whole backend.
 
+Tests (no router needed): `pip install websocket-client PyYAML`, then `python3 -m unittest discover tests`.
+
 ## Credits
 
+- **Fonts:** [Unbounded](https://github.com/googlefonts/unbounded), [IBM Plex Sans](https://github.com/IBM/plex) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), SIL Open Font License 1.1 (texts in `fonts/`).
 - **Icons:** [homarr-labs/dashboard-icons](https://github.com/homarr-labs/dashboard-icons), Apache-2.0; logos are trademarks of their owners.
 - **Background photo:** [Marek Piwnicki on Unsplash](https://unsplash.com/photos/ooxzy4JN6gw). Wallpapers set from the page credit their photographers on the page.
 - **Quotes:** inspirational quotes provided by [ZenQuotes API](https://zenquotes.io/); backup source [FavQs](https://favqs.com/).
