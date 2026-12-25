@@ -7,8 +7,16 @@
 <script>
 // Theme chosen with the switch (localStorage) wins over page.theme from the config; applied before first paint
 try { const t = localStorage.getItem("theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
-// Animations switched off in Settings (per browser); "boot" marks the first paint, the only time the page animates in
-try { if (localStorage.getItem("motion") === "off") document.documentElement.dataset.motion = "off"; } catch (e) {}
+// Speed of the animations, or none, chosen in Settings (per browser); "boot" marks the first paint, the only time the page animates in
+const PACES = { fast: 1, normal: 2, slow: 3.5 };
+function setMotion(value) {
+  const root = document.documentElement;
+  if (value === "off") root.dataset.motion = "off"; else delete root.dataset.motion;
+  root.style.setProperty("--pace", PACES[value] || PACES.normal);
+  return PACES[value] || PACES.normal;
+}
+let pace = PACES.normal;
+try { pace = setMotion(localStorage.getItem("motion")); } catch (e) {}
 document.documentElement.classList.add("boot");
 </script>
 <title>Start</title>
@@ -48,7 +56,9 @@ html { font-size: max(16px, min(1.2vw, 2vh)); }
   --display: "Unbounded", "Arial Black", system-ui, sans-serif;
   --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
-  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --ease: cubic-bezier(0.3, 0.1, 0.2, 1);
+  --settle: cubic-bezier(0.16, 1, 0.3, 1);   /* fast at first, then a long soft landing */
+  --pace: 2;   /* every animation's duration is multiplied by this: Settings → Animations (PACES in the script) */
   --lift: 0 0.5rem 1.25rem rgb(22 32 58 / 0.16);
   --card-shadow: 0 0.25rem 1rem rgb(22 32 58 / 0.07);
 }
@@ -69,6 +79,28 @@ html { font-size: max(16px, min(1.2vw, 2vh)); }
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
+/* Scrollbars: a slim rounded thumb in the text colour, no track and no arrows; the accent colour under the mouse.
+   Only for a mouse: phones keep their own bars, which float over the content and take no room. */
+@media (hover: hover) and (pointer: fine) {
+  ::-webkit-scrollbar { width: 0.75rem; height: 0.75rem; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-button { display: none; }
+  /* The transparent border keeps the thumb slim while the whole width can be grabbed */
+  ::-webkit-scrollbar-thumb { min-height: 2.5rem; border: 0.25rem solid transparent; border-radius: 1rem; background: color-mix(in srgb, var(--muted) 45%, transparent) content-box; }
+  ::-webkit-scrollbar-thumb:hover { border-width: 0.1875rem; background-color: color-mix(in srgb, var(--accent) 80%, transparent); }
+  ::-webkit-scrollbar-thumb:active { border-width: 0.1875rem; background-color: var(--accent); }
+  /* The page scrolls inside <body>, not the window: the bar then lies on the wallpaper instead of on a strip next to it */
+  html { height: 100%; overflow: hidden; }
+  html > body { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden auto; }
+  .bottom-bar { flex-shrink: 0; }
+  body.bg-dark::-webkit-scrollbar-thumb:not(:hover) { background-color: rgb(230 234 245 / 0.6); }
+  body.bg-light::-webkit-scrollbar-thumb:not(:hover) { background-color: rgb(22 32 58 / 0.5); }
+  /* Windows: the bar starts below the title row and stops before the rounded corner */
+  dialog::-webkit-scrollbar-track { margin-block: 3.75rem 0.75rem; }
+  /* Lists that scroll inside a window: a little air between the text and the bar */
+  .hist-events, .al-history { padding-right: 0.5rem; }
+}
+@supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent; } }
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 0.875rem/1.45 var(--body); display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
 /* Optional background image (page.background): the ::after veil in the theme colour keeps text readable */
@@ -157,12 +189,12 @@ section h2::after { content: ""; flex: 1; height: 1px; background: var(--line); 
 #groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(13.125rem, 1fr)); gap: 1rem 0.75rem; align-items: start; }
 .group { display: grid; gap: 0.375rem; }
 .group h3 { margin: 0 0 0.125rem; font: 600 0.6875rem/1 var(--body); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
-.tile { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: 0 0.625rem; align-items: center; padding: 0.4375rem 0.625rem; background: var(--surface); border: 1px solid var(--line); border-radius: 0.625rem; color: inherit; text-decoration: none; transition: border-color .15s, transform .15s var(--ease), box-shadow .15s; min-width: 0; }
+.tile { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: 0 0.625rem; align-items: center; padding: 0.4375rem 0.625rem; background: var(--surface); border: 1px solid var(--line); border-radius: 0.625rem; color: inherit; text-decoration: none; transition: border-color calc(.15s * var(--pace)), transform calc(.15s * var(--pace)) var(--ease), box-shadow calc(.15s * var(--pace)); min-width: 0; }
 .tile:hover { border-color: var(--accent); transform: translateY(-2px); box-shadow: var(--lift); }
 .tile:active, .ql-item:active { transform: scale(0.985); }
 /* A service that is down shows it on the whole tile, not only in its dot */
 .tile:has(> .health.down):not(:hover) { border-color: color-mix(in srgb, var(--critical) 60%, var(--line)); }
-.mark { transition: transform .2s var(--ease); }
+.mark { transition: transform calc(.2s * var(--pace)) var(--ease); }
 :is(.tile, .ql-item):hover .mark { transform: scale(1.08); }
 .tile:focus-visible { outline: 0.125rem solid var(--accent); outline-offset: 0.125rem; }
 .mark { grid-row: span 2; width: 2rem; height: 2rem; border-radius: 0.5rem; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); font: 700 0.6875rem var(--display); }
@@ -187,6 +219,8 @@ section h2::after { content: ""; flex: 1; height: 1px; background: var(--line); 
 .tile > .health { position: absolute; top: 0.5rem; right: 0.5rem; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--line); }
 .tile > .health.up { background: var(--good); }
 .tile > .health.down { background: var(--critical); }
+.tile-flash { position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; opacity: 0; --c: var(--good); box-shadow: 0 0 0 2px var(--c), 0 0 1.25rem var(--c), inset 0 0 1.25rem color-mix(in srgb, var(--c) 45%, transparent); }
+.tile-flash.down { --c: var(--critical); }
 .svc-down { display: inline-flex; align-items: center; gap: 0.375rem; color: var(--critical); letter-spacing: 0.06em; }
 .mark img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .mark .icon-dark { display: none; }
@@ -223,7 +257,7 @@ footer .source[href]:hover { color: var(--accent); text-decoration: underline; }
 @media (max-width: 1100px) { .live-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .live-grid > .wide { grid-column: 1 / -1; } }
 @media (min-width: 701px) { .srv-grid > .wide { grid-column: span 2; } }
 @media (max-width: 700px) { .live-grid { grid-template-columns: minmax(0, 1fr); } }
-.card { background: var(--surface); border: 1px solid var(--line); border-radius: 0.75rem; padding: 0.75rem 0.875rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.625rem; align-content: start; min-width: 0; position: relative; box-shadow: var(--card-shadow); transition: border-color .2s; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 0.75rem; padding: 0.75rem 0.875rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.625rem; align-content: start; min-width: 0; position: relative; box-shadow: var(--card-shadow); transition: border-color calc(.2s * var(--pace)); }
 .card:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
 /* Narrow cards (four in a row): the score text may wrap instead of pushing the card wider */
 .score > * { min-width: 0; }
@@ -231,7 +265,7 @@ footer .source[href]:hover { color: var(--accent); text-decoration: underline; }
 .card-head h3 { margin: 0 auto 0 0; font: 600 0.875rem/1.2 var(--body); }
 .stale { font-size: 0.75rem; color: var(--muted); display: inline-flex; align-items: center; gap: 0.3125rem; }
 .btn { display: inline-flex; align-items: center; gap: 0.375rem; font: 500 0.75rem/1 var(--body); color: var(--fg); background: var(--chip); border: 1px solid var(--line); border-radius: 0.375rem; padding: 0.3125rem 0.625rem; cursor: pointer; }
-.btn { transition: border-color .15s, color .15s, transform .1s; }
+.btn { transition: border-color calc(.15s * var(--pace)), color calc(.15s * var(--pace)), transform calc(.1s * var(--pace)); }
 .btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
 .btn:active:not(:disabled) { transform: scale(0.97); }
 .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -277,7 +311,7 @@ footer .source[href]:hover { color: var(--accent); text-decoration: underline; }
 .hist-title .muted { margin-left: auto; }
 .hist-fold { display: inline-flex; align-items: center; gap: 0.375rem; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .hist-fold:hover { color: var(--accent); }
-.hist-fold svg { width: 0.875rem; height: 0.875rem; color: var(--muted); transition: transform 0.15s; }
+.hist-fold svg { width: 0.875rem; height: 0.875rem; color: var(--muted); transition: transform calc(0.15s * var(--pace)); }
 .hist-block.folded .hist-fold svg { transform: rotate(-90deg); }
 .hist-block.folded .chart, .hist-block.folded details, .hist-block.folded .legend,
 .hist-block.folded .hist-events, .hist-block.folded .hist-kinds, .hist-block.folded .hist-filter { display: none; }
@@ -378,7 +412,7 @@ footer .source[href]:hover { color: var(--accent); text-decoration: underline; }
 
 .chart { position: relative; min-width: 0; border-radius: 0.375rem; }
 .chart:focus-visible { outline: 0.125rem solid var(--accent); outline-offset: 0.1875rem; }
-.chart svg { display: block; overflow: visible; }
+.chart svg { display: block; overflow: visible; max-width: 100%; }  /* a card that got narrower: shrink until the next redraw */
 .chart .grid-line { stroke: var(--line); stroke-width: 1; }
 .chart .axis { fill: var(--muted); font: 0.625rem var(--mono); }
 .chart .ln { fill: none; stroke-width: 0.125rem; stroke-linejoin: round; stroke-linecap: round; }
@@ -441,11 +475,11 @@ details th { color: var(--muted); font-weight: 500; }
 .corner-msg { font-size: 0.6875rem; color: var(--critical); white-space: nowrap; }
 .corner-icon:disabled { opacity: 0.12; cursor: default; }
 .bg-nav.busy .corner-icon { opacity: 0.12; }
-.corner-link { font: 0.6875rem var(--body); color: var(--muted); text-decoration: none; opacity: 0.35; transition: opacity .15s; white-space: nowrap; background: none; border: 0; padding: 0; cursor: pointer; }
+.corner-link { font: 0.6875rem var(--body); color: var(--muted); text-decoration: none; opacity: 0.35; transition: opacity calc(.15s * var(--pace)); white-space: nowrap; background: none; border: 0; padding: 0; cursor: pointer; }
 .corner-link[aria-expanded="true"] { opacity: 1; }
 .corner-link:hover, .corner-link:focus-visible { opacity: 1; text-decoration: underline; }
 .corner-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
-#theme-toggle, #settings-open, .corner-icon { width: 1.75rem; height: 1.75rem; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); opacity: 0.35; cursor: pointer; transition: opacity .15s; }
+#theme-toggle, #settings-open, .corner-icon { width: 1.75rem; height: 1.75rem; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); opacity: 0.35; cursor: pointer; transition: opacity calc(.15s * var(--pace)); }
 #theme-toggle:hover, #theme-toggle:focus-visible, #settings-open:hover, #settings-open:focus-visible, .corner-icon:hover:not(:disabled), .corner-icon:focus-visible { opacity: 1; }
 #theme-toggle:focus-visible, #settings-open:focus-visible, .corner-icon:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #theme-toggle svg, #settings-open svg, .corner-icon svg { width: 1rem; height: 1rem; }
@@ -473,7 +507,7 @@ details th { color: var(--muted); font-weight: 500; }
 .ql-panel { position: absolute; top: calc(100% + 0.5rem); left: 50%; transform: translateX(-50%); z-index: 7; width: min(40rem, calc(100vw - 1.5rem)); display: grid; gap: 0.5rem; padding: 0.75rem; background: var(--bg); border: 1px solid var(--line); border-radius: 0.875rem; box-shadow: 0 1rem 2.5rem rgb(0 0 0 / 0.35); }
 .ql-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(11.5rem, 100%), 1fr)); gap: 0.5rem; }
 /* Each link is a tile like the service tiles: icon box, name, and the address in blue under it */
-.ql-item { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: 0 0.625rem; align-items: center; min-width: 0; padding: 0.4375rem 0.625rem; background: var(--surface); border: 1px solid var(--line); border-radius: 0.625rem; color: var(--fg); text-decoration: none; transition: border-color .15s, transform .15s var(--ease), box-shadow .15s; }
+.ql-item { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: 0 0.625rem; align-items: center; min-width: 0; padding: 0.4375rem 0.625rem; background: var(--surface); border: 1px solid var(--line); border-radius: 0.625rem; color: var(--fg); text-decoration: none; transition: border-color calc(.15s * var(--pace)), transform calc(.15s * var(--pace)) var(--ease), box-shadow calc(.15s * var(--pace)); }
 .ql-item:hover { border-color: var(--accent); transform: translateY(-2px); box-shadow: var(--lift); }
 .ql-item:focus-visible { outline: 0.125rem solid var(--accent); outline-offset: 0.125rem; }
 .ql-item { position: relative; padding-right: 1.25rem; }
@@ -576,53 +610,49 @@ details th { color: var(--muted); font-weight: 500; }
    Rules for everything that moves on this page:
    - only transform and opacity are animated (the compositor does those: no layout, no repaint of the page);
    - everything runs once: the first paint ("boot" on <html>), a value that changed, a window that opens.
-     Nothing loops while the page just sits there (the two exceptions last as long as the action they show:
-     the reconnect spinner and the strip on the quality card while a speed test runs);
-   - redraws every few seconds never replay an animation: "boot" is taken off after the first data;
+     What keeps moving is small: the speed chart glides along with each second's sample (lineChart, opts.glide),
+     the reconnect spinner and the strip on the quality card last as long as the action they show;
+   - redraws never replay an entrance: "boot" is taken off after the first data, "draw-in" is only on a chart's first drawing;
    - Settings → Animations and the system's "reduce motion" turn all of it off (the block at the end). */
-@keyframes rise { from { opacity: 0; transform: translateY(0.625rem); } }
-@keyframes drop { from { opacity: 0; transform: translateY(-0.375rem); } }
-@keyframes drop-centred { from { opacity: 0; transform: translateX(-50%) translateY(-0.375rem); } }
+@keyframes rise { from { transform: translateY(2.5rem) scale(0.96); } }
+@keyframes drop { from { transform: translateY(-1.5rem); } }
+@keyframes drop-centred { from { opacity: 0; transform: translateX(-50%) translateY(-1rem); } }
 @keyframes fade { from { opacity: 0; } }
-@keyframes pop { from { opacity: 0; transform: translateY(0.5rem) scale(0.98); } }
+@keyframes pop { from { opacity: 0; transform: translateY(1.5rem) scale(0.95); } }
 @keyframes grow-y { from { transform: scaleY(0); } }
 @keyframes grow-x { from { transform: scaleX(0); } }
 @keyframes draw { from { stroke-dashoffset: 1; } }
 @keyframes sweep { from { background-position: -60% 0; } to { background-position: 160% 0; } }
-/* First paint: header, then the cards one after another, then the service columns */
-/* (a dozen elements at most, short delays: on a slow machine nothing stays hidden waiting for its turn) */
-.boot header > * { animation: drop 0.4s var(--ease) backwards; }
-.boot :is(.live-grid, .srv-grid) > * { animation: rise 0.4s var(--ease) backwards; }
-.boot :is(.live-grid, .srv-grid) > :nth-child(2) { animation-delay: 40ms; }
-.boot :is(.live-grid, .srv-grid) > :nth-child(3) { animation-delay: 80ms; }
-.boot :is(.live-grid, .srv-grid) > :nth-child(n+4) { animation-delay: 120ms; }
-.boot .group { animation: rise 0.4s var(--ease) 40ms backwards; }
-.boot .group:nth-child(2) { animation-delay: 70ms; }
-.boot .group:nth-child(3) { animation-delay: 100ms; }
-.boot .group:nth-child(4) { animation-delay: 130ms; }
-.boot .group:nth-child(n+5) { animation-delay: 160ms; }
-.boot .bottom-bar { animation: fade 0.6s ease-out 0.2s backwards; }
-/* Charts of the first paint: lines are drawn from left to right, columns and meters grow from their baseline
-   (inside one small SVG each; the 60 status bars stay still: that would be 60 layers) */
-.boot .chart .ln { stroke-dasharray: 1; animation: draw 0.8s var(--ease) 0.1s backwards; }
-.boot .chart .end { animation: fade 0.3s ease-out 0.8s backwards; }
-.boot .chart .col { transform-box: fill-box; transform-origin: 50% 100%; animation: grow-y 0.5s var(--ease) 0.1s backwards; }
-.boot .rank .meter i { transform-origin: 0 50%; animation: grow-x 0.5s var(--ease) 0.15s backwards; }
+/* First paint. Nobody should wait for it: everything is readable within half a second (a quick fade, short delays),
+   only the movement takes its time to settle. Tiles come in a wave from the top left (--i: render()) */
+.boot header > * { animation: fade calc(0.12s * var(--pace)) ease-out backwards, drop calc(0.4s * var(--pace)) var(--settle) backwards; }
+.boot :is(.live-grid, .srv-grid) > *, .boot .tile { animation: fade calc(0.13s * var(--pace)) ease-out var(--wait, 0s) backwards, rise calc(0.45s * var(--pace)) var(--settle) var(--wait, 0s) backwards; }
+.boot :is(.live-grid, .srv-grid) > :nth-child(2) { --wait: calc(20ms * var(--pace)); }
+.boot :is(.live-grid, .srv-grid) > :nth-child(3) { --wait: calc(40ms * var(--pace)); }
+.boot :is(.live-grid, .srv-grid) > :nth-child(n+4) { --wait: calc(60ms * var(--pace)); }
+.boot .tile { --wait: calc(min(var(--i, 0), 9) * 14ms * var(--pace)); }
+.boot :is(.group h3, .bottom-bar) { animation: fade calc(0.2s * var(--pace)) ease-out backwards; }
+/* The first drawing of a chart: lines run from left to right, columns and meters grow from their baseline */
+.draw-in .ln { stroke-dasharray: 1; animation: draw calc(0.5s * var(--pace)) ease-out calc(0.05s * var(--pace)) backwards; }
+.draw-in .end { animation: fade calc(0.12s * var(--pace)) ease-out calc(0.5s * var(--pace)) backwards; }
+.draw-in .col { transform-box: fill-box; transform-origin: 50% 100%; animation: grow-y calc(0.35s * var(--pace)) var(--ease) calc(var(--i, 0) * 8ms * var(--pace)) backwards; }
+.boot .rank .meter i { transform-origin: 0 50%; animation: grow-x calc(0.4s * var(--pace)) var(--ease) backwards; }
 /* Windows, the quick links panel and hints */
-dialog[open] { animation: pop 0.2s var(--ease); }
-dialog[open]::backdrop { animation: fade 0.2s ease-out; }
-.ql-panel:not([hidden]) { animation: drop-centred 0.18s var(--ease); }
-#tip:not([hidden]) { animation: fade 0.12s ease-out; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: calc(0.35s * var(--pace)); }  /* theme switch */
+dialog[open] { animation: pop calc(0.3s * var(--pace)) var(--ease); }
+dialog[open]::backdrop { animation: fade calc(0.2s * var(--pace)) ease-out; }
+.ql-panel:not([hidden]) { animation: drop-centred calc(0.25s * var(--pace)) var(--ease); }
+#tip:not([hidden]) { animation: fade calc(0.12s * var(--pace)) ease-out; }
 /* Wallpaper: the next photo fades in over the current one (applyPage) */
 .bd-next { position: absolute; inset: 0; background: center / cover no-repeat; background-size: inherit; }
 /* No answer from the collector: the numbers on the cards are old, and look it */
-.live-grid, .srv-grid { transition: opacity 0.4s; }
+.live-grid, .srv-grid { transition: opacity calc(0.4s * var(--pace)); }
 body.offline :is(.live-grid, .srv-grid) { opacity: 0.55; }
 /* A speed test is running: a light runs along the top edge of the quality card */
 [data-card="quality"].running::before { content: ""; position: absolute; top: -1px; left: 0.75rem; right: 0.75rem; height: 2px; border-radius: 1px;
   background: linear-gradient(90deg, transparent, var(--accent), transparent) 0 0 / 40% 100% no-repeat; animation: sweep 1.3s linear infinite; }
-.set-check { display: inline-flex; align-items: center; gap: 0.5rem; font-size: 0.8125rem; cursor: pointer; }
-.set-check input { width: 1rem; height: 1rem; margin: 0; accent-color: var(--accent); }
+.set-check { display: flex; align-items: center; gap: 0.75rem; font-size: 0.8125rem; }
+.set-check select { font: inherit; color: var(--fg); background: var(--chip); border: 1px solid var(--line); border-radius: 0.375rem; padding: 0.3125rem 0.5rem; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 :root[data-motion="off"] *, :root[data-motion="off"] *::before, :root[data-motion="off"] *::after { animation: none !important; transition: none !important; }
 
@@ -900,7 +930,9 @@ body.offline :is(.live-grid, .srv-grid) { opacity: 0.55; }
     </section>
     <section class="hist-block" aria-labelledby="set-look-title">
       <div class="hist-title"><h3 id="set-look-title">Appearance</h3><span class="muted">kept in this browser</span></div>
-      <label class="set-check"><input type="checkbox" id="motion-toggle"> Animations <span class="muted" id="motion-note"></span></label>
+      <div class="set-check"><label for="motion-select">Animations</label>
+        <select id="motion-select"><option value="slow">Slow</option><option value="normal">Normal</option><option value="fast">Fast</option><option value="off">Off</option></select>
+        <span class="muted" id="motion-note"></span></div>
     </section>
     <section class="hist-block" aria-labelledby="set-wallpaper-title">
       <div class="hist-title"><h3 id="set-wallpaper-title">Wallpaper</h3><span class="muted" id="wp-now"></span></div>
@@ -1019,9 +1051,16 @@ function esc(s) { return s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 
 // Motion: off with the system's "reduce motion", with Settings → Animations, and while nobody is looking
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-function motionOK() { return !document.hidden && !reducedMotion.matches && document.documentElement.dataset.motion !== "off"; }
+let quietUntil = 0;  // just back from another tab: everything changed at once, so nothing is animated for a moment
+function motionOK() { return !document.hidden && performance.now() > quietUntil && !reducedMotion.matches && document.documentElement.dataset.motion !== "off"; }
 // One-shot animation of an element (transform / opacity only: it never touches the layout)
-function play(node, frames, ms) { if (motionOK() && node.animate) node.animate(frames, { duration: ms, easing: "cubic-bezier(0.2, 0.7, 0.2, 1)" }); }
+function play(node, frames, ms) { if (motionOK() && node.animate) node.animate(frames, { duration: ms * pace, easing: "cubic-bezier(0.3, 0.1, 0.2, 1)" }); }
+// Bad news comes out of nowhere slowly: from transparent to solid, without moving (on load: after the cards)
+function appear(node) {
+  if (!motionOK()) return;
+  const wait = document.documentElement.classList.contains("boot") ? 200 * pace : 0;
+  node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 1500 * pace, delay: wait, easing: "ease-in-out", fill: "backwards" });
+}
 // A part of the page is redrawn only when what it shows changed: same(key, ...parts) remembers the parts per key.
 // Most of a refresh brings the same DNS chart, the same cards and tiles: skipping them leaves the DOM alone.
 const drawnParts = {};
@@ -1038,12 +1077,12 @@ let SERVICES = [];
 function render(filter) {
   const f = filter.trim().toLowerCase();
   let shown = 0;
-  root.innerHTML = GROUPS.map(g => {
+  root.innerHTML = GROUPS.map((g, col) => {
     const items = g.services.filter(i => !f || [i.name, i.host, i.addr].join(" ").toLowerCase().includes(f));
     shown += items.length;
     if (!items.length) return "";
-    return `<section class="group"><h3>${esc(g.name)}</h3>${items.map(i => `
-      <a class="tile" href="${esc(i.url)}" data-svc="${SERVICES.indexOf(i)}" data-addr="${esc(i.addr)}" data-check="${esc(i.check || "")}" data-widget="${esc(i.widget ? i.widget.id : "")}">
+    return `<section class="group"><h3>${esc(g.name)}</h3>${items.map((i, row) => `
+      <a class="tile" style="--i:${col + row}" href="${esc(i.url)}" data-svc="${SERVICES.indexOf(i)}" data-addr="${esc(i.addr)}" data-check="${esc(i.check || "")}" data-widget="${esc(i.widget ? i.widget.id : "")}">
         <span class="mark${i.icon ? " has-icon" : ""}" aria-hidden="true">${markHtml(i)}</span>${i.check ? '<i class="health" aria-hidden="true"></i>' : ""}
         <span class="name">${esc(i.name)}</span>
         <span class="sub"><span class="tile-live" role="button" tabindex="0" data-hint="Details"></span></span>${i.addr ? `<span class="sr-only">, ${esc(i.addr)}</span>` : ""}${i.check ? '<span class="sr-only health-text"></span>' : ""}
@@ -1194,7 +1233,7 @@ function applyPage(page) {
         const url = `url(${JSON.stringify(src)})`, first = !backdrop.style.backgroundImage;
         if (first || !motionOK()) {  // the first photo fades in from the page colour
           backdrop.style.backgroundImage = url;
-          if (first) play(backdrop, [{ opacity: 0 }, { opacity: 1 }], 600);
+          if (first) play(backdrop, [{ opacity: 0 }, { opacity: 1 }], 250);
           return;
         }
         // A new photo fades in over the old one, then takes its place
@@ -1203,7 +1242,7 @@ function applyPage(page) {
         next.style.backgroundImage = url;
         backdrop.append(next);
         const done = () => { if (backdrop.dataset.src === src) backdrop.style.backgroundImage = url; next.remove(); };
-        next.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 900, easing: "ease" }).finished.then(done, done);
+        next.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 900 * pace, easing: "ease" }).finished.then(done, done);
       };
       img.src = src;
     }
@@ -1365,6 +1404,7 @@ async function loadConfig() {
     document.getElementById("net-line").textContent = [config.network.subnet, config.network.label].filter(Boolean).join(" · ");
     render(filterInput.value);
   } catch (e) {
+    if (!layoutKnown) { layoutKnown = true; if (lastSnap) renderLive(lastSnap); }  // no config: the cards as they are
     if (configText === null) { errorBox.hidden = false; errorBox.textContent = `Could not load the service list (${e.message}).`; }
   }
 }
@@ -1430,7 +1470,7 @@ function glide(id, to, format) {
   if (from == null || from === to || !sparse || !motionOK()) { st.shown = to; put(to); return; }
   const started = performance.now();
   const step = now => {
-    const k = Math.min(1, (now - started) / 450);
+    const k = Math.min(1, (now - started) / (450 * pace));
     st.shown = k === 1 ? to : from + (to - from) * (1 - (1 - k) ** 3);
     put(st.shown);
     if (k < 1) st.frame = requestAnimationFrame(step);
@@ -1517,6 +1557,17 @@ function mount(host, state) {
 // "29 s ago", "12 min ago": time labels for the chart axis and its tooltip
 const agoLabel = s => (s < 120 ? `${Math.round(s)} s ago` : s < 7200 ? `${Math.round(s / 60)} min ago`
   : s < 172800 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`);
+// The first drawing is still running in, at the right width
+const stillDrawing = host => performance.now() < host._drawing && host._drawnAt === host.clientWidth;
+// How many samples (1-3) the new values moved on from the previous ones; 0: not a continuation
+function shiftOf(before, now) {
+  if (before.length !== now.length) return 0;
+  for (const k of [1, 2, 3]) {
+    if (now.every((s, i) => s.values.length > 3 && s.values.length === before[i].values.length
+        && s.values.slice(0, -k).every((v, j) => v === before[i].values[j + k]))) return k;
+  }
+  return 0;
+}
 // opts.max: a fixed top of the scale (e.g. 100 for %); without it the scale fits the data
 // opts.height: chart height in px at the 16px design size (default 72)
 function lineChart(host, series, fmt, secondsPerPoint, opts = {}) {
@@ -1531,21 +1582,39 @@ function lineChart(host, series, fmt, secondsPerPoint, opts = {}) {
   const xOf = i => pad + (w - 2 * pad) * i / (n - 1);
   const yOf = v => top + (h - top - bottom) * (1 - v / max);
   const base = Math.round(yOf(0)) + 0.5, cap = Math.round(yOf(max)) + 0.5;
-  let svg = `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">`
+  // opts.glide: the values are the last n seconds. When they are the previous ones moved on by a sample or two, the
+  // lines start where they were and glide to their new place while the next sample is on its way.
+  const before = host._glide, moved = opts.glide && before && before.w === w && motionOK() ? shiftOf(before.series, series) : 0;
+  if (opts.glide) host._glide = { w, series };
+  const first = !host._chart;  // the first drawing of this chart draws itself in (CSS: .draw-in)
+  if (first && motionOK()) { host._drawing = performance.now() + 640 * pace; host._drawnAt = host.clientWidth; }
+  let svg = `<svg${first ? ' class="draw-in"' : ""} width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">`
     + `<line class="grid-line" x1="0" x2="${w}" y1="${cap}" y2="${cap}"/>`
     + `<line class="grid-line" x1="0" x2="${w}" y1="${base}" y2="${base}"/>`
     + `<text class="axis" x="0" y="${cap - 4 * k}">${joinPair(fmt(max))}</text>`
     + `<text class="axis" x="0" y="${h - 3 * k}">${agoLabel((n - 1) * secondsPerPoint)}</text>`
     + `<text class="axis" x="${w}" y="${h - 3 * k}" text-anchor="end">now</text>`
     + `<line class="cross" x1="0" x2="0" y1="${top - 4 * k}" y2="${base}" visibility="hidden"/>`;
-  for (const s of series) {
-    if (!s.values.length) continue;
-    const offset = n - s.values.length;
-    svg += `<path class="ln ${s.key}" pathLength="1" d="${s.values.map((v, i) => `${i ? "L" : "M"}${xOf(i + offset).toFixed(1)},${yOf(v).toFixed(1)}`).join("")}"/>`;
-    const last = s.values[s.values.length - 1];
-    svg += `<circle class="end ${s.key}" r="${4 * k}" cx="${xOf(n - 1).toFixed(1)}" cy="${yOf(last).toFixed(1)}"/>`;
+  const clip = moved ? `glide-${host.id}` : "";
+  let ends = "";
+  if (moved) svg += `<clipPath id="${clip}"><rect x="${xOf(0)}" y="0" width="${xOf(n - 1) - xOf(0)}" height="${h}"/></clipPath><g clip-path="url(#${clip})"><g class="glide">`;
+  series.forEach((s, si) => {
+    if (!s.values.length) return;
+    // While gliding, the samples that just left are still drawn, on their way out at the left edge
+    const values = moved ? [...before.series[si].values.slice(0, moved), ...s.values] : s.values, offset = n - values.length;
+    svg += `<path class="ln ${s.key}" pathLength="1" d="${values.map((v, i) => `${i ? "L" : "M"}${xOf(i + offset).toFixed(1)},${yOf(v).toFixed(1)}`).join("")}"/>`;
+    ends += `<circle class="end ${s.key}" r="${4 * k}" cx="${xOf(n - 1).toFixed(1)}" cy="${yOf(s.values[s.values.length - 1]).toFixed(1)}"/>`;
+  });
+  host.innerHTML = svg + (moved ? "</g></g>" : "") + ends + "</svg>";
+  if (moved) {
+    const time = { duration: 1000, easing: "linear" };
+    host.querySelector(".glide").animate([{ transform: `translateX(${(xOf(moved) - xOf(0)).toFixed(2)}px)` }, { transform: "none" }], time);
+    // The end point rides on the line: straight from the previous value to the new one
+    host.querySelectorAll(".end").forEach((dot, si) => {
+      const v = series[si].values, from = yOf(v[v.length - 1 - moved]) - yOf(v[v.length - 1]);
+      if (moved === 1 && from) dot.animate([{ transform: `translateY(${from.toFixed(2)}px)` }, { transform: "none" }], time);
+    });
   }
-  host.innerHTML = svg + "</svg>";
   const cross = host.querySelector(".cross");
   const valueAt = (s, i) => s.values[i - (n - s.values.length)];
   mount(host, {
@@ -1574,7 +1643,7 @@ function columnChart(host, total, blocked) {
     const r = Math.min(4 * k, bh, bw / 2);
     return `M${x},${y + bh}V${y + r}A${r},${r} 0 0 1 ${x + r},${y}H${x + bw - r}A${r},${r} 0 0 1 ${x + bw},${y + r}V${y + bh}Z`;
   };
-  let svg = `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">`
+  let svg = `<svg${host._chart ? "" : ' class="draw-in"'} width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">`
     + `<line class="grid-line" x1="0" x2="${w}" y1="${top + 0.5}" y2="${top + 0.5}"/>`
     + `<text class="axis" x="0" y="${top - 4 * k}">${cf.format(max)} / h</text>`;
   for (let i = 0; i < n; i++) {
@@ -1585,7 +1654,7 @@ function columnChart(host, total, blocked) {
     if (ha > 0) g += hb > 0 ? `<rect class="seg s1" x="${x}" y="${(base - ha).toFixed(1)}" width="${bw.toFixed(1)}" height="${ha.toFixed(1)}"/>`
                            : `<path class="seg s1" d="${roundTop(x, base - ha, bw, ha)}"/>`;
     if (hb > 0) g += `<path class="seg s2" d="${roundTop(x, base - ha - gap - hb, bw, hb)}"/>`;
-    svg += `<g class="col">${g}</g>`;
+    svg += `<g class="col" style="--i:${i}">${g}</g>`;
     const d = hourAt(i);
     if (d.getHours() % 6 === 0) svg += `<text class="axis" x="${(i * band + band / 2).toFixed(1)}" y="${h - 3 * k}" text-anchor="middle">${hh(d)}</text>`;
   }
@@ -1676,11 +1745,12 @@ function renderWan(snap) {
   const netnat = router.data && router.data.netnat_enabled;
   $("wan-speeds").dataset.hint = netnat ? "Hardware NAT is on: offloaded traffic can be under-counted" : "";
   $("wan-totals").dataset.hint = "Counted since the WAN link came up" + (netnat ? " · hardware NAT can under-count them" : "");
-  if (rate && Array.isArray(rate.download_list) && !same("wan-chart", rate.download_list, rate.upload_list)) {
+  // (the first drawing takes a few seconds to run in: the next seconds wait for it)
+  if (rate && Array.isArray(rate.download_list) && !stillDrawing($("wan-chart")) && !same("wan-chart", rate.download_list, rate.upload_list)) {
     lineChart($("wan-chart"), [
       { key: "s1", label: "download", values: rate.download_list.map(v => v * 8) },
       { key: "s2", label: "upload", values: (rate.upload_list || []).map(v => v * 8) },
-    ], bits, 1);
+    ], bits, 1, { glide: true });
   }
 }
 
@@ -1849,13 +1919,27 @@ function protectionControls(d) {
   return box;
 }
 
+const healthSeen = {};  // check target -> "up" / "down" at the previous status
+function flashTile(tile, state) {
+  if (!motionOK()) return;
+  const glow = el("i", `tile-flash ${state}`);
+  glow.setAttribute("aria-hidden", "true");
+  tile.append(glow);
+  glow.animate([{ opacity: 0 }, { opacity: 1, offset: 0.15 }, { opacity: 0.35, offset: 0.4 }, { opacity: 1, offset: 0.6 }, { opacity: 0 }], 1800 * pace)
+    .finished.catch(() => {}).then(() => glow.remove());
+  play(tile, [{ transform: "scale(1)" }, { transform: "scale(1.04)" }, { transform: "scale(1)" }], 700);
+}
 // Service status dots: results of the collector's TCP checks, keyed by the tile's check target
 function renderHealth(snap) {
-  const results = ((snap.sources.health || {}).data) || {};
+  const results = ((snap.sources.health || {}).data) || {}, healthNext = {};
   let down = 0;
   for (const tile of root.querySelectorAll(".tile[data-check]:not([data-check=''])")) {
     const r = results[tile.dataset.check], dot = tile.querySelector(".health"), text = tile.querySelector(".health-text");
     const state = !r ? "" : r.up ? "up" : "down";
+    // A service that went down or came back flashes its tile once, in the colour of the news
+    const was = healthSeen[tile.dataset.check];
+    if (state && was && was !== state) flashTile(tile, state);
+    if (state) healthNext[tile.dataset.check] = state;
     dot.className = `health ${state}`;
     if (state === "down") down++;
     const secs = state === "down" ? snap.now - r.since : 0;
@@ -1863,7 +1947,9 @@ function renderHealth(snap) {
     tile.dataset.reason = state === "down" ? (r.error || "") : "";
     text.textContent = state === "down" ? `, down: ${r.error || "not reachable"}` : state === "up" ? ", up" : "";
   }
+  Object.assign(healthSeen, healthNext);
   const summary = $("svc-down");
+  if (down && summary.hidden) appear(summary);
   summary.hidden = !down;
   summary.lastChild.textContent = `${down} down`;
 }
@@ -1904,7 +1990,7 @@ function renderAlerts(snap) {
   if ($("alerts").open) renderAlertsWindow(snap);
   pill.hidden = !alerts.length;
   const shown = alerts.length ? `${alerts[0].id}|${alerts[0].level}` : "";
-  if (shown && shown !== pill.dataset.shown) play(pill, [{ opacity: 0, transform: "translateY(-0.375rem)" }, { opacity: 1, transform: "none" }], 300);  // a new or worse alert drops in
+  if (shown && shown !== pill.dataset.shown) appear(pill);
   pill.dataset.shown = shown;
   if (!alerts.length) { if (tipOwner === pill) hideTip(); return; }
   pill.className = `alert ${alerts[0].level}`;
@@ -1921,8 +2007,9 @@ function setLiveState(status, text) {
   $("live-text").textContent = text;
 }
 
-let lastSnap = null;
+let lastSnap = null, layoutKnown = false;
 function renderLive(snap) {
+  if (!layoutKnown) return;  // the config says how many cards share the row: charts drawn before that get the wrong width
   $("live").hidden = false;
   for (const fn of [renderWan, renderQuality, renderSpeedtest, renderDns, renderRouter, renderAlerts, renderHealth, renderTiles, renderTopDevices, renderDevices, renderVpn, renderCards]) {
     try { fn(snap); } catch (e) { console.error(fn.name, e); }
@@ -2103,7 +2190,7 @@ function streamFailed() {
   if (streamFails < 3) streamRetry = setTimeout(streamOpen, 60000);
 }
 function streamOpen() {
-  if (stream || document.hidden) return;
+  if (stream) return;
   if (!window.EventSource || streamFails >= 3) { refresh(); return; }
   // Without animations the page asks for a calmer pace: fewer redraws
   const es = stream = new EventSource(`api/events?every=${motionOK() ? 1 : 3}`);
@@ -2121,8 +2208,7 @@ function streamOpen() {
     for (const [name, updated] of Object.entries(msg.fresh || {})) if (sources[name]) sources[name] = { ...sources[name], updated };
     for (const name of msg.gone || []) delete sources[name];
     lastSnap = { now: msg.now, interval: msg.interval, sources };
-    renderLive(lastSnap);
-    arrived();
+    if (!document.hidden) { renderLive(lastSnap); arrived(); }  // in the background: only remember it
     within(15000, streamFailed);  // silence: the collector or the network is gone; polling will say which
   };
   es.onerror = () => {
@@ -2137,15 +2223,24 @@ let booted = false;
 function bootDone() {
   if (booted) return;
   booted = true;
-  setTimeout(() => document.documentElement.classList.remove("boot"), 1600);
+  setTimeout(() => document.documentElement.classList.remove("boot"), 700 * pace);
 }
 setTimeout(bootDone, 4000);  // no collector behind the page: the plain service list has long settled
-// A tab nobody looks at closes its stream and stops polling; it catches up the moment it is shown again
+// In the background the stream stays open but nothing is drawn (a few KB and no redraw per second), so a tab that
+// comes back shows the present at once, before its first frame, instead of catching up. After half an hour
+// nobody seems to need it: the stream is closed and the tab loads the status when it is shown again.
+let hiddenTimer = 0;
 document.addEventListener("visibilitychange", () => {
-  clearTimeout(refreshTimer);
-  streamClose();
-  if (document.hidden) return;
-  streamOpen(); tick(); loadConfig();
+  clearTimeout(hiddenTimer);
+  if (document.hidden) {
+    clearTimeout(refreshTimer);
+    hiddenTimer = setTimeout(streamClose, 30 * 60000);
+    return;
+  }
+  quietUntil = performance.now() + 1200;
+  if (lastSnap && streamLive) { renderLive(lastSnap); arrived(); }
+  else { streamClose(); streamOpen(); }
+  tick(); loadConfig();
 });
 // --- VPN ---------------------------------------------------------------------
 // vpnclient.status codes, as in the GL UI: 0 disconnected, 1 connected, 2 connecting
@@ -2374,7 +2469,7 @@ function trafficHistoryChart(host, days) {
     const r = Math.min(4 * k, bh, bw / 2);
     return `M${x},${y + bh}V${y + r}A${r},${r} 0 0 1 ${x + r},${y}H${x + bw - r}A${r},${r} 0 0 1 ${x + bw},${y + r}V${y + bh}Z`;
   };
-  let svg = `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">`
+  let svg = `<svg${host._chart ? "" : ' class="draw-in"'} width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">`
     + `<line class="grid-line" x1="0" x2="${w}" y1="${top + 0.5}" y2="${top + 0.5}"/>`
     + `<text class="axis" x="0" y="${top - 4 * k}">${joinPair(byteSize(cap))} / day</text>`;
   days.forEach((d, i) => {
@@ -2382,7 +2477,7 @@ function trafficHistoryChart(host, days) {
     let g = "";
     if (ha > 0) g += hb > 0 ? `<rect class="seg s1" x="${x}" y="${(base - ha).toFixed(1)}" width="${bw.toFixed(1)}" height="${ha.toFixed(1)}"/>` : `<path class="seg s1" d="${roundTop(x, base - ha, bw, ha)}"/>`;
     if (hb > 0) g += `<path class="seg s2" d="${roundTop(x, base - ha - gap - hb, bw, hb)}"/>`;
-    svg += `<g class="col">${g}</g>`;
+    svg += `<g class="col" style="--i:${i}">${g}</g>`;
     if ((n - 1 - i) % 7 === 0) svg += `<text class="axis" x="${(i * band + band / 2).toFixed(1)}" y="${h - 3 * k}" text-anchor="middle">${dayLabel(d.day)}</text>`;
   });
   svg += `<line class="grid-line" x1="0" x2="${w}" y1="${base + 0.5}" y2="${base + 0.5}"/>`;
@@ -2874,6 +2969,7 @@ function cardArticle(card) {
   return pluginArticles[card.id] || (pluginArticles[card.id] = cardFrame(card));
 }
 function setupCards(cards, assets) {
+  layoutKnown = true;
   cardList = cards || [];
   const live = document.querySelector(".live-grid"), servers = $("srv-grid");
   for (const type of ["internet", "quality", "dns"]) {
@@ -3220,7 +3316,11 @@ function renderTiles(snap) {
     const v = typeof value === "string" ? { text: value } : value || { text: "" };
     const level = v.level != null ? v.level : id ? alertLevel(snap, id) : "";  // a tile() may set its own level
     const waiting = !v.text && (id || (tileResponseTime && tile.dataset.check));  // its data is on the way
-    live.textContent = v.text || (waiting ? "" : "info");
+    const text = v.text || (waiting ? "" : "info");
+    if (live.textContent !== text) {
+      if (live.textContent) play(live, [{ opacity: 0.2 }, { opacity: 1 }], 500);  // a new value fades in
+      live.textContent = text;
+    }
     live.className = `tile-live ${v.text ? level : "idle"}`;
   }
 }
@@ -3363,18 +3463,28 @@ addEventListener("resize", () => {
   resizeTimer = setTimeout(() => { scaleNow = 0; redrawAll(); if (lastSnap) renderLive(lastSnap); if ($("history").open) renderHistory(); }, 150);
 });
 // Settings → Animations: per browser; the system's "reduce motion" always wins
-const motionToggle = $("motion-toggle");
+const motionSelect = $("motion-select");
 function showMotion() {
-  motionToggle.checked = document.documentElement.dataset.motion !== "off" && !reducedMotion.matches;
-  motionToggle.disabled = reducedMotion.matches;
-  $("motion-note").textContent = reducedMotion.matches ? "off: this system asks for reduced motion" : "";
+  let saved = null;
+  try { saved = localStorage.getItem("motion"); } catch (e) {}
+  motionSelect.value = reducedMotion.matches || saved === "off" ? "off" : PACES[saved] ? saved : "normal";
+  motionSelect.disabled = reducedMotion.matches;
+  $("motion-note").textContent = reducedMotion.matches ? "this system asks for reduced motion" : "";
 }
-motionToggle.addEventListener("change", () => {
-  if (motionToggle.checked) delete document.documentElement.dataset.motion; else document.documentElement.dataset.motion = "off";
-  try { if (motionToggle.checked) localStorage.removeItem("motion"); else localStorage.setItem("motion", "off"); } catch (e) {}
+motionSelect.addEventListener("change", () => {
+  const value = motionSelect.value;
+  pace = setMotion(value);
+  try { if (value === "normal") localStorage.removeItem("motion"); else localStorage.setItem("motion", value); } catch (e) {}
+  // Show the new speed at once: the page behind the window comes in again
+  if (value !== "off" && motionOK()) {
+    const root = document.documentElement;
+    root.classList.remove("boot"); void root.offsetWidth; root.classList.add("boot");
+    clearTimeout(motionPreview); motionPreview = setTimeout(() => root.classList.remove("boot"), 700 * pace);
+  }
 });
+let motionPreview = 0;
 reducedMotion.addEventListener("change", showMotion);
 showMotion();
-streamOpen();  // not in a background tab: visibilitychange starts it when the tab is shown
+streamOpen();
 </script>
 </html>
